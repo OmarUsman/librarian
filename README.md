@@ -8,6 +8,8 @@ A small, portable photo and video library for an external drive. Put the app on 
 - Smart folders that fill themselves from rules (type, tags, dates, text)
 - Search and filter by type
 - Camera, lens, exposure, location (with a Show in Maps button), frame rate, bit depth and audio details in the info panel. A small map shows where it was taken (OpenStreetMap tiles, cached in `.librarian/tiles`).
+- Places: a 3D globe of everything with a location, clustered as thumbnails (MapLibre GL, map data © OpenStreetMap via OpenFreeMap). Search filters apply to it too.
+- Videos stream straight away: clips with audio browsers can't play (Sony's PCM) have only the sound converted on the fly; anything else gets a cached preview.
 - GPS tracks: import GPX files recorded on your phone (+ → GPS Tracks…, or `Librarian gpx day1.gpx`) and every photo and video without GPS gets its location from the track at the moment it was taken. Without a track, shots borrow an approximate location from a shot with GPS taken within 30 minutes. Both are stored in the database only, never in your files
 - HEIC photos and videos preview in the browser; formats a browser can't play (10-bit 4:2:2, PCM audio) get a one-time preview conversion
 - Import with duplicate detection (md5) and verified copies

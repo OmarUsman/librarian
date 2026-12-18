@@ -255,6 +255,7 @@ const VIEWS = {
   all: { title: 'All', icon: 'all', test: f => !f.x },
   // Recents is a history: items you opened or changed by hand. Imports alone don't count.
   recent: { title: 'Recents', icon: 'clock', test: f => !f.x && lastUsed(f) > 0 },
+  places: { title: 'Places', icon: 'map', test: f => !f.x && hasLocation(f) },
   tags: { title: 'Tags', icon: 'tag', test: () => false },
   trash: { title: 'Trash', icon: 'trash', test: f => !!f.x },
 };
@@ -359,6 +360,7 @@ function renderNav() {
   const kids = [h('button', { class: 'lib-head', title: S.config.library || '', onclick: openSwitcher },
     h('img', { class: 'sw-ico', src: '/icon.png', alt: '' }), h('span', { class: 'nm', text: S.config.name || 'Library' }), h('span', { class: 'chev', html: icon('updown', 14, 2) }))];
   kids.push(item({ type: 'all', id: null }, 'All', count(VIEWS.all.test), ico('all')));
+  kids.push(item({ type: 'places', id: null }, 'Places', count(VIEWS.places.test), ico('map')));
   kids.push(item({ type: 'recent', id: null }, 'Recents', count(VIEWS.recent.test), ico('clock')));
   kids.push(item({ type: 'tags', id: null }, 'Tags', S.tags.size, ico('tag')));
   const trashEl = item({ type: 'trash', id: null }, 'Trash', count(VIEWS.trash.test), ico('trash'));
@@ -647,6 +649,10 @@ function renderTagOverview() {
   grid.scrollTop = 0;
 }
 function renderGrid(keepScroll) {
+  const places = S.view.type === 'places';
+  $('#grid').hidden = places;
+  if ($('#globe')) $('#globe').hidden = !places;
+  if (places) return renderPlaces();
   if (S.view.type === 'tags') return renderTagOverview();
   const grid = $('#grid');
   const anchor = keepScroll ? gridAnchor() : null;
@@ -684,6 +690,116 @@ function renderGrid(keepScroll) {
   const target = anchor && $(`#grid .tile[data-id="${anchor.id}"]`);
   if (target) grid.scrollTop = target.getBoundingClientRect().top - grid.getBoundingClientRect().top - anchor.offset;
 }
+// ============ Places: a globe of everything with a location ============
+const G = { map: null, lib: null, loading: null, markers: new Map(), fitted: false };
+const locOf = f => (f.md.lat != null ? [f.md.lon, f.md.lat] : [f.md.alon, f.md.alat]);
+async function renderPlaces() {
+  const list = S.files.filter(matches).sort(compare);
+  S.order = list.map(f => f.id);
+  S.groups = [];
+  let el = $('#globe');
+  if (!el) {
+    el = h('div', { id: 'globe' }, h('div', { class: 'globe-map' }), h('div', { class: 'globe-empty', hidden: true }));
+    $('#gridWrap').append(el);
+  }
+  el.hidden = false;
+  const empty = el.querySelector('.globe-empty');
+  empty.hidden = list.length > 0;
+  empty.replaceChildren(h('h3', { text: S.q || S.tokens.length ? 'No Results' : 'No Places Yet' }),
+    S.q || S.tokens.length ? 'Nothing with a location matches your search.' : 'Photos and videos with GPS, or a location from a GPS track, show up here.');
+  const data = { type: 'FeatureCollection', features: list.map(f => ({ type: 'Feature', geometry: { type: 'Point', coordinates: locOf(f) }, properties: { id: f.id } })) };
+  await globeReady(el.querySelector('.globe-map'));
+  if (S.view.type !== 'places') return;
+  G.map.resize();
+  G.map.getSource('photos').setData(data);
+  if (!G.fitted && list.length) {
+    G.fitted = true;
+    const xs = list.map(f => locOf(f));
+    const b = xs.reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [180, 90, -180, -90]);
+    G.map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 80, maxZoom: 11, duration: 0 });
+  }
+}
+// A calm map for Places: dark land, soft water, faint borders, big roads only when
+// zoomed in, and just country and city names. Vector tiles from OpenFreeMap (free, no key).
+function placesStyle() {
+  const label = (id, filter, size, color, extra = {}) => ({
+    id, type: 'symbol', source: 'omt', 'source-layer': 'place', filter, ...extra,
+    layout: { 'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name']], 'text-font': ['Noto Sans Regular'], 'text-size': size, 'text-letter-spacing': 0.04, 'text-max-width': 8, ...(extra.layout || {}) },
+    paint: { 'text-color': color, 'text-halo-color': 'rgba(10,11,13,0.85)', 'text-halo-width': 1.2 },
+  });
+  return {
+    version: 8, projection: { type: 'globe' },
+    glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+    sky: { 'sky-color': '#0b0c10', 'horizon-color': '#1d2433', 'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 1, 7, 0] },
+    sources: { omt: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' } },
+    layers: [
+      { id: 'land', type: 'background', paint: { 'background-color': '#202125' } },
+      { id: 'green', type: 'fill', source: 'omt', 'source-layer': 'landcover', filter: ['in', ['get', 'class'], ['literal', ['wood', 'grass', 'farmland']]], paint: { 'fill-color': '#22262a', 'fill-opacity': 0.8 } },
+      { id: 'ice', type: 'fill', source: 'omt', 'source-layer': 'landcover', filter: ['==', ['get', 'class'], 'ice'], paint: { 'fill-color': '#2b2d33' } },
+      { id: 'park', type: 'fill', source: 'omt', 'source-layer': 'park', minzoom: 9, paint: { 'fill-color': '#232a27', 'fill-opacity': 0.7 } },
+      { id: 'water', type: 'fill', source: 'omt', 'source-layer': 'water', paint: { 'fill-color': '#12161d' } },
+      { id: 'borders', type: 'line', source: 'omt', 'source-layer': 'boundary', filter: ['all', ['==', ['get', 'admin_level'], 2], ['!=', ['get', 'maritime'], 1]], paint: { 'line-color': '#4a4d55', 'line-width': ['interpolate', ['linear'], ['zoom'], 1, 0.5, 6, 1.1], 'line-opacity': 0.7 } },
+      { id: 'roads', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 7, filter: ['in', ['get', 'class'], ['literal', ['motorway', 'trunk', 'primary']]],
+        paint: { 'line-color': '#34363c', 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 7, 0.4, 12, 1.6, 16, 5] } },
+      { id: 'streets', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 13, filter: ['in', ['get', 'class'], ['literal', ['secondary', 'tertiary', 'minor']]],
+        paint: { 'line-color': '#2c2e33', 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 13, 0.5, 17, 4] } },
+      label('countries', ['==', ['get', 'class'], 'country'], ['interpolate', ['linear'], ['zoom'], 1, 10, 5, 14], '#8b8e96', { maxzoom: 7, layout: { 'text-transform': 'uppercase', 'text-letter-spacing': 0.18 } }),
+      label('cities', ['==', ['get', 'class'], 'city'], ['interpolate', ['linear'], ['zoom'], 3, 11, 10, 15], '#c9cbd1', { minzoom: 3 }),
+      label('towns', ['in', ['get', 'class'], ['literal', ['town', 'suburb']]], 12, '#9a9da5', { minzoom: 10 }),
+    ],
+  };
+}
+function globeReady(container) {
+  if (G.map) return Promise.resolve();
+  if (G.loading) return G.loading;
+  G.loading = (async () => {
+    const ml = (G.lib = await import('/vendor/maplibre/maplibre-gl.mjs'));
+    if (!document.querySelector('link[href$="maplibre-gl.css"]')) document.head.append(h('link', { rel: 'stylesheet', href: '/vendor/maplibre/maplibre-gl.css' }));
+    const map = new ml.Map({
+      container, attributionControl: false, renderWorldCopies: false, maxPitch: 0, dragRotate: false,
+      center: [0, 20], zoom: 1.4,
+      style: placesStyle(),
+    });
+    map.addControl(new ml.AttributionControl({ compact: true, customAttribution: '© OpenStreetMap contributors · OpenFreeMap' }), 'bottom-right');
+    map.addControl(new ml.NavigationControl({ showCompass: false }), 'bottom-right');
+    await new Promise(r => map.once('load', r));
+    map.addSource('photos', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, cluster: true, clusterRadius: 56, clusterMaxZoom: 17, clusterProperties: { cover: ['max', ['get', 'id']] } });
+    // invisible layer so the clustered features get computed and can be queried
+    map.addLayer({ id: 'photos-hit', type: 'circle', source: 'photos', paint: { 'circle-radius': 1, 'circle-opacity': 0 } });
+    map.on('render', () => { if (map.isSourceLoaded('photos')) syncMarkers(); });
+    new ResizeObserver(() => map.resize()).observe(container);
+    G.map = map;
+  })();
+  return G.loading;
+}
+function syncMarkers() {
+  const map = G.map, ml = G.lib, seen = new Set();
+  for (const ft of map.querySourceFeatures('photos')) {
+    const p = ft.properties;
+    const key = p.cluster ? `c${p.cluster_id}` : `p${p.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (G.markers.has(key)) continue;
+    const f = S.byId.get(p.cluster ? p.cover : p.id);
+    if (!f) continue;
+    const el = h('div', { class: 'pm' + (p.cluster ? ' cluster' : ''), title: p.cluster ? `${p.point_count.toLocaleString()} items` : f.n },
+      h('img', { src: thumbURL(f), alt: '', draggable: 'false' }),
+      p.cluster ? h('span', { class: 'n', text: p.point_count_abbreviated }) : f.k === 'video' ? h('span', { class: 'n v', html: icon('film', 10, 2.2) }) : null);
+    el.addEventListener('click', guarded(async e => {
+      e.stopPropagation();
+      if (!p.cluster) return openViewer(p.id);
+      const src = map.getSource('photos');
+      const z = await src.getClusterExpansionZoom(p.cluster_id);
+      if (z <= 18 && z > map.getZoom() + 0.2) return map.easeTo({ center: ft.geometry.coordinates, zoom: z, duration: 600 });
+      const leaves = await src.getClusterLeaves(p.cluster_id, Infinity, 0); // same spot: open them
+      const ids = new Set(leaves.map(l => l.properties.id));
+      openViewer(S.order.find(id => ids.has(id)) ?? p.cover);
+    }));
+    G.markers.set(key, new ml.Marker({ element: el, opacityWhenCovered: '0' }).setLngLat(ft.geometry.coordinates).addTo(map));
+  }
+  for (const [key, m] of G.markers) if (!seen.has(key)) { m.remove(); G.markers.delete(key); }
+}
+
 function tile(f) {
   const el = h('div', { class: 'tile' + (S.sel.has(f.id) ? ' sel' : ''), 'data-id': f.id, 'data-ext': ext(f.n).toUpperCase(), title: f.n });
   const img = h('img', { loading: 'lazy', decoding: 'async', alt: '', draggable: 'false' });
@@ -1243,17 +1359,132 @@ function renderViewer(media) {
   }
   v.replaceChildren(top, stage, strip);
 }
+// ============ video player ============
+const PI = {
+  play: '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>',
+  pause: '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/></svg>',
+  big: '<svg width="34" height="34" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.2v13.6a1 1 0 0 0 1.52.85l10.9-6.8a1 1 0 0 0 0-1.7L9.52 4.35A1 1 0 0 0 8 5.2z"/></svg>',
+  vol: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>',
+  mute: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z" fill="currentColor"/><path d="m22 9-6 6M16 9l6 6"/></svg>',
+  full: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M16 21h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>',
+};
+const fmtT = t => { t = Math.max(0, Math.floor(t || 0)); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = String(t % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`; };
+let VP = null; // the open player, for keyboard shortcuts
+// Picture the browser can decode, with sound it can't (Sony PCM): stream it with
+// only the audio converted (see stream.go), so it starts at once.
+const canStream = f => (f.vc === 'h264' && /^yuvj?420p$/.test(f.pf)) || (f.vc === 'hevc' && /^yuv420p(10le)?$/.test(f.pf));
 function videoPlayer(f) {
-  const vid = h('video', { controls: true, autoplay: true, playsinline: true, preload: 'auto', poster: thumbURL(f) });
+  const vid = h('video', { playsinline: true, autoplay: true, preload: 'auto', poster: thumbURL(f) });
   const msg = h('div', { class: 'v-msg', hidden: true });
+  const P = { f, vid, offset: 0, stream: false, dur: f.du || 0 };
+  const saved = JSON.parse(localStorage.getItem('player') || '{}');
+  vid.volume = saved.volume ?? 1; vid.muted = !!saved.muted;
+
+  const played = h('div', { class: 'vp-played' }), buf = h('div', { class: 'vp-buf' }), knob = h('div', { class: 'vp-knob' });
+  const track = h('div', { class: 'vp-track', role: 'slider', 'aria-label': 'Seek' }, h('div', { class: 'vp-rail' }, buf, played), knob);
+  const hover = h('div', { class: 'vp-hover', hidden: true });
+  const time = h('span', { class: 'vp-time', text: `0:00 / ${fmtT(P.dur)}` });
+  const playBtn = h('button', { class: 'vp-btn', 'aria-label': 'Play', html: PI.play });
+  const muteBtn = h('button', { class: 'vp-btn', 'aria-label': 'Mute', html: vid.muted ? PI.mute : PI.vol });
+  const volume = h('input', { type: 'range', class: 'vp-vol', min: 0, max: 1, step: 0.02, value: vid.muted ? 0 : vid.volume, 'aria-label': 'Volume' });
+  const fullBtn = h('button', { class: 'vp-btn', 'aria-label': 'Full screen', html: PI.full });
+  const big = h('button', { class: 'vp-big', 'aria-label': 'Play', html: PI.big, hidden: true });
+  const spinner = h('div', { class: 'vp-spin', hidden: true });
+  const bar = h('div', { class: 'vp-bar' }, h('div', { class: 'vp-row' }, track, hover), h('div', { class: 'vp-row' }, playBtn, time, h('span', { style: 'flex:1' }), muteBtn, volume, fullBtn));
+  const el = h('div', { class: 'vp' }, vid, spinner, big, bar, msg);
+  P.el = el;
+
+  const now = () => P.offset + (vid.currentTime || 0);
+  const total = () => (isFinite(vid.duration) && !P.stream && vid.duration > 0 ? vid.duration : P.dur);
+  const paint = () => {
+    const d = total(), t = now();
+    const pct = d ? Math.min(100, (t / d) * 100) : 0;
+    played.style.width = `${pct}%`; knob.style.left = `${pct}%`;
+    time.textContent = `${fmtT(t)} / ${fmtT(d)}`;
+    let b = 0;
+    if (vid.buffered.length) b = P.offset + vid.buffered.end(vid.buffered.length - 1);
+    buf.style.width = `${d ? Math.min(100, (b / d) * 100) : 0}%`;
+  };
+  const state = () => {
+    const paused = vid.paused;
+    playBtn.innerHTML = paused ? PI.play : PI.pause; playBtn.setAttribute('aria-label', paused ? 'Play' : 'Pause');
+    big.hidden = !paused || !vid.currentSrc;
+    el.classList.toggle('paused', paused);
+  };
+  P.toggle = () => { if (!vid.currentSrc) return; vid.paused ? vid.play().catch(() => {}) : vid.pause(); };
+  P.seek = t => {
+    const d = total();
+    t = Math.max(0, Math.min(d ? d - 0.1 : t, t));
+    if (P.stream) { P.offset = t; vid.src = `/stream/${f.id}?t=${t.toFixed(2)}&c=${S.config.cache}`; vid.play().catch(() => {}); }
+    else vid.currentTime = t;
+    paint();
+  };
+  P.nudge = d => P.seek(now() + d);
+  P.mute = () => { vid.muted = !vid.muted; if (!vid.muted && vid.volume === 0) vid.volume = 0.5; };
+  P.full = () => (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.()).catch?.(() => {});
+
+  // scrubbing
+  const at = e => { const r = track.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * total(); };
+  track.addEventListener('pointerdown', e => {
+    track.setPointerCapture(e.pointerId); el.classList.add('scrub');
+    const wasPlaying = !vid.paused;
+    if (!P.stream) vid.pause();
+    const move = ev => { const t = at(ev); if (!P.stream) { vid.currentTime = t; paint(); } else { const pct = total() ? (t / total()) * 100 : 0; played.style.width = `${pct}%`; knob.style.left = `${pct}%`; time.textContent = `${fmtT(t)} / ${fmtT(total())}`; } };
+    move(e);
+    track.onpointermove = move;
+    track.onpointerup = ev => {
+      track.onpointermove = track.onpointerup = null; el.classList.remove('scrub');
+      if (P.stream) P.seek(at(ev)); else if (wasPlaying) vid.play().catch(() => {});
+    };
+  });
+  track.addEventListener('mousemove', e => { const r = track.getBoundingClientRect(); hover.hidden = false; hover.textContent = fmtT(at(e)); hover.style.left = `${e.clientX - r.left}px`; });
+  track.addEventListener('mouseleave', () => { hover.hidden = true; });
+
+  playBtn.onclick = P.toggle; big.onclick = P.toggle;
+  vid.addEventListener('click', P.toggle);
+  vid.addEventListener('dblclick', P.full);
+  muteBtn.onclick = P.mute; fullBtn.onclick = P.full;
+  volume.addEventListener('input', () => { vid.volume = +volume.value; vid.muted = vid.volume === 0; });
+  vid.addEventListener('volumechange', () => {
+    muteBtn.innerHTML = vid.muted || vid.volume === 0 ? PI.mute : PI.vol;
+    volume.value = vid.muted ? 0 : vid.volume;
+    volume.style.setProperty('--fill', `${(vid.muted ? 0 : vid.volume) * 100}%`);
+    localStorage.setItem('player', JSON.stringify({ volume: vid.volume, muted: vid.muted }));
+  });
+  volume.style.setProperty('--fill', `${(vid.muted ? 0 : vid.volume) * 100}%`);
+  for (const ev of ['play', 'pause', 'ended', 'loadeddata']) vid.addEventListener(ev, state);
+  vid.addEventListener('timeupdate', paint);
+  vid.addEventListener('progress', paint);
+  vid.addEventListener('loadedmetadata', paint);
+  vid.addEventListener('waiting', () => { spinner.hidden = false; });
+  for (const ev of ['playing', 'pause', 'canplay']) vid.addEventListener(ev, () => { spinner.hidden = true; });
+  vid.addEventListener('ended', () => { el.classList.remove('idle'); });
+
+  // hide the controls while playing and the mouse is still
+  let idle = 0;
+  const wake = () => { el.classList.remove('idle'); clearTimeout(idle); idle = setTimeout(() => { if (!vid.paused && !el.classList.contains('scrub')) el.classList.add('idle'); }, 2200); };
+  el.addEventListener('mousemove', wake); el.addEventListener('mouseleave', () => { if (!vid.paused) el.classList.add('idle'); });
+  vid.addEventListener('play', wake);
+
+  // pick how to play it
   let fell = false;
   const fallback = () => { if (fell) return; fell = true; preparePreview(f, vid, msg); };
+  const tryPlay = () => vid.play().catch(() => state());
   if (canPlayNative(f)) {
     vid.addEventListener('error', fallback, { once: true });
     vid.addEventListener('loadedmetadata', () => { if (!vid.videoWidth) fallback(); }, { once: true });
     vid.src = `/media/${f.id}?c=${S.config.cache}`;
+    tryPlay();
+  } else if (canStream(f)) {
+    P.stream = true;
+    vid.addEventListener('error', () => { P.stream = false; P.offset = 0; fallback(); }, { once: true });
+    vid.src = `/stream/${f.id}?c=${S.config.cache}`;
+    tryPlay();
   } else fallback();
-  return [vid, msg];
+  spinner.hidden = false;
+  VP = P;
+  state(); paint();
+  return [el];
 }
 async function preparePreview(f, vid, msg) {
   vid.removeAttribute('src'); vid.load();
@@ -1263,7 +1494,7 @@ async function preparePreview(f, vid, msg) {
     let st;
     try { st = await api(`/api/video-preview/${f.id}`, {}); } catch (e) { msg.textContent = `Preview failed: ${e.message}`; return; }
     if (S.lb !== f.id) return;
-    if (st.ready) { msg.hidden = true; vid.src = `/preview/${f.id}?v=${f.m}&c=${S.config.cache}`; vid.play().catch(() => {}); return; }
+    if (st.ready) { msg.hidden = true; vid.src = `/preview/${f.id}?v=${f.m}&c=${S.config.cache}`; vid.play().catch(() => vid.dispatchEvent(new Event('pause'))); return; }
     if (st.error) { msg.textContent = `Preview failed: ${st.error}`; return; }
     msg.textContent = `Preparing a preview… ${Math.round((st.pct || 0) * 100)}%`;
     await sleep(800);
@@ -1668,7 +1899,16 @@ function onKey(e) {
   if (S.smartEdit) { if (e.key === 'Escape') { e.preventDefault(); closeSmart(); } return; }
   if (S.lb !== null) {
     if (typing) return;
-    if (e.key === 'Escape' || (e.key === ' ' && e.target.tagName !== 'VIDEO')) { e.preventDefault(); closeViewer(); }
+    const vp = VP && VP.f.id === S.lb && VP.el.isConnected ? VP : null;
+    if (vp && !mod && [' ', 'k', 'j', 'l', 'm', 'f'].includes(e.key.toLowerCase())) {
+      e.preventDefault();
+      const k = e.key.toLowerCase();
+      if (k === ' ' || k === 'k') vp.toggle(); else if (k === 'j') vp.nudge(-10); else if (k === 'l') vp.nudge(10); else if (k === 'm') vp.mute(); else vp.full();
+      return;
+    }
+    if (vp && e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); vp.nudge(e.key === 'ArrowLeft' ? -5 : 5); return; }
+    if (e.key === 'Escape' && document.fullscreenElement) return;
+    if (e.key === 'Escape' || e.key === ' ') { e.preventDefault(); closeViewer(); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); stepViewer(1); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); stepViewer(-1); }
     else if (!mod && e.key.toLowerCase() === 'i') { S.lbInfo = !S.lbInfo; renderViewer(false); }

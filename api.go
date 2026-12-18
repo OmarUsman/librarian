@@ -73,6 +73,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /api/video-preview/{id}", a.hVideoPreview)
 	mux.HandleFunc("GET /thumb/{id}", a.hThumb)
 	mux.HandleFunc("GET /media/{id}", a.hMedia)
+	mux.HandleFunc("GET /stream/{id}", a.hStream)
 	mux.HandleFunc("GET /preview/{id}", a.hPreview)
 	return mux
 }
