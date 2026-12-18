@@ -1,0 +1,17 @@
+# macOS / Windows clutter (exFAT drives get ._ files)
+._*
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Build output
+/Librarian-*
+/dist/
+*.exe
+
+# Never commit library data or bundled tools
+/data/
+/bin/
+*.db
+*.db-journal
+/librarian

@@ -1,0 +1,273 @@
+// Librarian: a portable photo/video library browser that lives on the drive it manages.
+//
+// Drive layout it expects:
+//
+//	<drive>/library/YYYY/YYYY-MM/<files>   the media
+//	<drive>/Librarian/                     this program, its ffmpeg (Windows), and data/
+//	<drive>/Librarian/data/library.db      tags, trips, ratings, notes (SQLite)
+//	<drive>/Librarian/data/thumbs/         cached thumbnails
+//	<drive>/Librarian/data/previews/       cached HEIC/video previews
+package main
+
+import (
+	"context"
+	"embed"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+	_ "time/tzdata" // timezone names on Windows
+)
+
+//go:embed web
+var webFS embed.FS
+
+const (
+	appName     = "Librarian"
+	appID       = "librarian/1"
+	defaultPort = 7419
+)
+
+type App struct {
+	Root    string // drive root
+	AppDir  string // <root>/Librarian
+	Library string // <root>/library
+	Data    string // <root>/Librarian/data
+	Ingest  string // <root>/ingest (default import source)
+	DB      *DB
+	Media   *Media
+	Jobs    *Jobs
+}
+
+var pauseOnExit bool
+
+func main() {
+	log.SetFlags(log.Ltime)
+	cmd := ""
+	args := os.Args[1:]
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		cmd, args = args[0], args[1:]
+	}
+	pauseOnExit = cmd == ""
+
+	fl := flag.NewFlagSet(appName, flag.ExitOnError)
+	root := fl.String("root", "", "drive root containing library/ and Librarian/ (default: the folder above this program)")
+	port := fl.Int("port", defaultPort, "port for the local web UI")
+	noBrowser := fl.Bool("no-browser", false, "don't open a browser window")
+	source := fl.String("source", "", "import: folder to import from")
+	tz := fl.String("tz", "", "import: IANA timezone the footage was shot in, e.g. Asia/Shanghai (default: this computer's)")
+	trip := fl.String("trip", "", "import: trip name to tag the files with")
+	tags := fl.String("tags", "", "import: comma-separated tags")
+	dry := fl.Bool("dry-run", false, "import: report only, copy nothing")
+	csvPath := fl.String("csv", "", "import-meta: CSV with path,day,trip columns")
+	_ = fl.Parse(args)
+
+	app, err := openApp(*root)
+	if err != nil {
+		fail(err)
+	}
+	defer app.DB.Close()
+
+	switch cmd {
+	case "", "serve":
+		serve(app, *port, !*noBrowser)
+	case "scan":
+		res, err := app.Scan()
+		if err != nil {
+			fail(err)
+		}
+		fmt.Printf("scan: %+v\n", res)
+	case "thumbs":
+		if _, err := app.Scan(); err != nil {
+			fail(err)
+		}
+		app.WarmThumbs()
+		fmt.Println("thumbnails:", app.Jobs.Snapshot()["thumbs"])
+	case "import":
+		opts := ImportOptions{Source: *source, TZ: *tz, Trip: *trip, Tags: splitList(*tags), DryRun: *dry}
+		res, err := app.Import(opts)
+		if err != nil {
+			fail(err)
+		}
+		printImport(res)
+	case "import-meta":
+		if *csvPath == "" {
+			fail(errors.New("import-meta needs --csv"))
+		}
+		if _, err := app.Scan(); err != nil {
+			fail(err)
+		}
+		n, err := app.ImportMeta(*csvPath)
+		if err != nil {
+			fail(err)
+		}
+		fmt.Println("import-meta: updated", n, "files")
+	default:
+		fail(fmt.Errorf("unknown command %q (use serve, scan, thumbs, import, import-meta)", cmd))
+	}
+}
+
+func fail(err error) {
+	fmt.Fprintln(os.Stderr, "\nError:", err)
+	if pauseOnExit {
+		fmt.Fprintln(os.Stderr, "\nPress Enter to close.")
+		_, _ = fmt.Scanln()
+	}
+	os.Exit(1)
+}
+
+func openApp(rootFlag string) (*App, error) {
+	root := rootFlag
+	if root == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return nil, err
+		}
+		if r, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = r
+		}
+		root = filepath.Dir(filepath.Dir(exe))
+	}
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	app := &App{
+		Root:    root,
+		AppDir:  filepath.Join(root, "Librarian"),
+		Library: filepath.Join(root, "library"),
+		Ingest:  filepath.Join(root, "ingest"),
+	}
+	app.Data = filepath.Join(app.AppDir, "data")
+	if st, err := os.Stat(app.Library); err != nil || !st.IsDir() {
+		return nil, fmt.Errorf("no library folder at %s\nKeep this program inside the Librarian folder next to library/, or pass --root", app.Library)
+	}
+	if err := os.MkdirAll(app.Data, 0o755); err != nil {
+		return nil, err
+	}
+	db, err := OpenDB(filepath.Join(app.Data, "library.db"))
+	if err != nil {
+		return nil, fmt.Errorf("opening database: %w", err)
+	}
+	app.DB = db
+	app.Jobs = NewJobs()
+	app.Media = NewMedia(app.AppDir, app.Data)
+	return app, nil
+}
+
+var errAlreadyRunning = errors.New("already running")
+
+func serve(app *App, port int, openBrowser bool) {
+	ln, url, err := listen(port)
+	if errors.Is(err, errAlreadyRunning) {
+		fmt.Println("Librarian is already running at", url)
+		if openBrowser {
+			openURL(url)
+		}
+		return
+	}
+	if err != nil {
+		fail(err)
+	}
+	srv := &http.Server{Handler: app.routes(), ReadHeaderTimeout: 10 * time.Second}
+
+	fmt.Printf("\n  Librarian is running at %s\n  Library: %s\n\n  Keep this window open while you use it. Close it or press Ctrl+C to quit.\n\n", url, app.Library)
+	if !app.Media.Available() {
+		fmt.Println("  Warning: ffmpeg was not found, so thumbnails and previews are off.")
+		if runtime.GOOS == "darwin" {
+			fmt.Println("  Install it with: brew install ffmpeg")
+		}
+		fmt.Println()
+	}
+
+	go func() {
+		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			log.Println("server:", err)
+		}
+	}()
+	go func() {
+		if _, err := app.Scan(); err != nil {
+			log.Println("scan:", err)
+		}
+		app.WarmThumbs()
+	}()
+	if openBrowser {
+		go func() { time.Sleep(300 * time.Millisecond); openURL(url) }()
+	}
+
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	<-sig
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(ctx)
+}
+
+func listen(port int) (net.Listener, string, error) {
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	if ln, err := net.Listen("tcp", addr); err == nil {
+		return ln, "http://" + addr, nil
+	}
+	c := http.Client{Timeout: 2 * time.Second}
+	if resp, err := c.Get("http://" + addr + "/api/ping"); err == nil {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		resp.Body.Close()
+		if strings.Contains(string(b), appID) {
+			return nil, "http://" + addr, errAlreadyRunning
+		}
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, "", err
+	}
+	return ln, "http://" + ln.Addr().String(), nil
+}
+
+func openURL(u string) {
+	var c *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		c = exec.Command("open", u)
+	case "windows":
+		c = exec.Command("rundll32", "url.dll,FileProtocolHandler", u)
+	default:
+		c = exec.Command("xdg-open", u)
+	}
+	_ = c.Start()
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func printImport(r *ImportResult) {
+	verb := "Imported"
+	if r.DryRun {
+		verb = "Would import"
+	}
+	fmt.Printf("%s %d files (%.1f GB). Duplicates skipped: %d. Undated: %d. Failed: %d.\n",
+		verb, r.New, float64(r.NewBytes)/1e9, r.Duplicates, r.Undated, r.Failed)
+	for m, n := range r.Months {
+		fmt.Printf("  %s: %d\n", m, n)
+	}
+	for _, e := range r.Errors {
+		fmt.Println("  error:", e)
+	}
+}

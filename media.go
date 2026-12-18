@@ -1,0 +1,446 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	thumbSize   = 480  // short edge of grid thumbnails
+	previewEdge = 2560 // long edge of HEIC/RAW photo previews
+	videoEdge   = 1280 // long edge of converted video previews
+)
+
+var errNoFFmpeg = errors.New("ffmpeg not found")
+
+type Probe struct {
+	Duration       float64
+	Width, Height  int
+	VCodec, PixFmt string
+	ACodec         string
+	Rotation       int
+	Created        time.Time // container creation_time (UTC)
+	AppleCreation  string    // iPhone local time with offset, e.g. 2026-07-19T11:41:09-0400
+}
+
+type Media struct {
+	ffmpeg, ffprobe  string
+	thumbDir, prvDir string
+	sem              chan struct{} // limits concurrent thumbnail/photo jobs
+	heavy            chan struct{} // one video conversion at a time
+
+	interactive atomic.Int32 // thumbnail requests from the UI in progress; background work yields to them
+
+	mu       sync.Mutex
+	inflight map[string]*flight
+	progress map[string]float64 // video conversions running, 0..1
+	failed   map[string]string
+}
+
+type flight struct {
+	done chan struct{}
+	err  error
+}
+
+func NewMedia(appDir, dataDir string) *Media {
+	n := runtime.NumCPU() / 2
+	if n < 2 {
+		n = 2
+	}
+	if n > 6 {
+		n = 6
+	}
+	return &Media{
+		ffmpeg:   findTool(appDir, "ffmpeg"),
+		ffprobe:  findTool(appDir, "ffprobe"),
+		thumbDir: filepath.Join(dataDir, "thumbs"),
+		prvDir:   filepath.Join(dataDir, "previews"),
+		sem:      make(chan struct{}, n),
+		heavy:    make(chan struct{}, 1),
+		inflight: map[string]*flight{},
+		progress: map[string]float64{},
+		failed:   map[string]string{},
+	}
+}
+
+func (m *Media) Available() bool { return m.ffmpeg != "" && m.ffprobe != "" }
+
+// findTool looks in Librarian/bin/<os>/ first (bundled), then PATH and Homebrew.
+func findTool(appDir, name string) string {
+	exe, sub := name, runtime.GOOS
+	if runtime.GOOS == "windows" {
+		exe += ".exe"
+	}
+	if runtime.GOOS == "darwin" {
+		sub = "mac"
+	}
+	cands := []string{filepath.Join(appDir, "bin", sub, exe)}
+	if p, err := exec.LookPath(exe); err == nil {
+		cands = append(cands, p)
+	}
+	if runtime.GOOS == "darwin" {
+		cands = append(cands, "/opt/homebrew/bin/"+exe, "/usr/local/bin/"+exe)
+	}
+	for _, c := range cands {
+		if fileExists(c) {
+			return c
+		}
+	}
+	return ""
+}
+
+// once runs fn for key unless it is already running, in which case it waits for that run.
+func (m *Media) once(key string, fn func() error) error {
+	m.mu.Lock()
+	if f, ok := m.inflight[key]; ok {
+		m.mu.Unlock()
+		<-f.done
+		return f.err
+	}
+	f := &flight{done: make(chan struct{})}
+	m.inflight[key] = f
+	m.mu.Unlock()
+	f.err = fn()
+	m.mu.Lock()
+	delete(m.inflight, key)
+	m.mu.Unlock()
+	close(f.done)
+	return f.err
+}
+
+func (m *Media) run(ctx context.Context, args ...string) error {
+	cmd := exec.CommandContext(ctx, m.ffmpeg, args...)
+	hideWindow(cmd)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("ffmpeg: %v: %s", err, lastLine(stderr.String()))
+	}
+	return nil
+}
+
+func lastLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
+		s = s[i+1:]
+	}
+	if len(s) > 300 {
+		s = s[:300]
+	}
+	return s
+}
+
+func (m *Media) Probe(path string) (*Probe, error) {
+	if m.ffprobe == "" {
+		return nil, errNoFFmpeg
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, m.ffprobe, "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", path)
+	hideWindow(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	var j struct {
+		Streams []struct {
+			CodecType   string            `json:"codec_type"`
+			CodecName   string            `json:"codec_name"`
+			Width       int               `json:"width"`
+			Height      int               `json:"height"`
+			PixFmt      string            `json:"pix_fmt"`
+			Tags        map[string]string `json:"tags"`
+			Disposition map[string]int    `json:"disposition"`
+			SideData    []struct {
+				Rotation float64 `json:"rotation"`
+			} `json:"side_data_list"`
+		} `json:"streams"`
+		Format struct {
+			Duration string            `json:"duration"`
+			Tags     map[string]string `json:"tags"`
+		} `json:"format"`
+	}
+	if err := json.Unmarshal(out, &j); err != nil {
+		return nil, err
+	}
+	p := &Probe{}
+	p.Duration, _ = strconv.ParseFloat(j.Format.Duration, 64)
+	for _, s := range j.Streams {
+		switch {
+		case s.CodecType == "video" && p.VCodec == "" && s.Disposition["attached_pic"] == 0:
+			p.VCodec, p.PixFmt, p.Width, p.Height = s.CodecName, s.PixFmt, s.Width, s.Height
+			if r, ok := s.Tags["rotate"]; ok {
+				p.Rotation, _ = strconv.Atoi(r)
+			}
+			for _, sd := range s.SideData {
+				if sd.Rotation != 0 {
+					p.Rotation = int(sd.Rotation)
+				}
+			}
+			if r := ((p.Rotation % 360) + 360) % 360; r == 90 || r == 270 {
+				p.Width, p.Height = p.Height, p.Width
+			}
+		case s.CodecType == "audio" && p.ACodec == "":
+			p.ACodec = s.CodecName
+		}
+	}
+	for k, v := range j.Format.Tags {
+		switch strings.ToLower(k) {
+		case "com.apple.quicktime.creationdate":
+			p.AppleCreation = v
+		case "creation_time":
+			if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
+				p.Created = t
+			}
+		}
+	}
+	return p, nil
+}
+
+// cacheKey changes whenever the file's path, size or mtime changes.
+func cacheKey(f *FileRow) string {
+	h := sha1.Sum([]byte(fmt.Sprintf("%s|%d|%d", f.Path, f.Size, f.Mtime)))
+	return hex.EncodeToString(h[:])[:24]
+}
+
+func (m *Media) ThumbPath(f *FileRow) string {
+	k := cacheKey(f)
+	return filepath.Join(m.thumbDir, k[:2], k+".jpg")
+}
+
+func (m *Media) previewPath(f *FileRow, ext string) string {
+	k := cacheKey(f)
+	return filepath.Join(m.prvDir, k[:2], k+ext)
+}
+
+// orientFilter turns EXIF orientation into ffmpeg filters (JPEGs are decoded with -noautorotate).
+func orientFilter(o int) string {
+	switch o {
+	case 2:
+		return "hflip,"
+	case 3:
+		return "hflip,vflip,"
+	case 4:
+		return "vflip,"
+	case 5:
+		return "transpose=0,"
+	case 6:
+		return "transpose=1,"
+	case 7:
+		return "transpose=3,"
+	case 8:
+		return "transpose=2,"
+	}
+	return ""
+}
+
+// NeedsPhotoPreview: formats browsers can't show directly.
+func NeedsPhotoPreview(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".jpg", ".jpeg", ".png", ".gif", ".webp":
+		return false
+	}
+	return true
+}
+
+func (m *Media) EnsureThumb(src string, f *FileRow) (string, error) {
+	out := m.ThumbPath(f)
+	if fileExists(out) {
+		return out, nil
+	}
+	if !m.Available() {
+		return "", errNoFFmpeg
+	}
+	input, orient := src, f.Orientation
+	if f.Kind == "photo" && NeedsPhotoPreview(f.Name) {
+		p, err := m.EnsurePhotoPreview(src, f) // already upright
+		if err != nil {
+			return "", err
+		}
+		input, orient = p, 0
+	}
+	err := m.once("t:"+out, func() error {
+		if fileExists(out) {
+			return nil
+		}
+		m.sem <- struct{}{}
+		defer func() { <-m.sem }()
+		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+			return err
+		}
+		tmp := out + ".tmp.jpg"
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		scale := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=increase", thumbSize, thumbSize)
+		var err error
+		if f.Kind == "video" {
+			ss := "0"
+			if f.Duration > 2 {
+				ss = fmt.Sprintf("%.2f", math.Min(3, f.Duration*0.1))
+			}
+			err = m.run(ctx, "-v", "error", "-y", "-ss", ss, "-i", input, "-map", "0:v:0", "-frames:v", "1",
+				"-vf", scale, "-q:v", "5", tmp)
+		} else {
+			err = m.run(ctx, "-v", "error", "-y", "-noautorotate", "-i", input, "-frames:v", "1",
+				"-vf", orientFilter(orient)+scale, "-q:v", "5", tmp)
+		}
+		if err != nil {
+			os.Remove(tmp)
+			return err
+		}
+		return os.Rename(tmp, out)
+	})
+	return out, err
+}
+
+// EnsurePhotoPreview converts HEIC/RAW to a JPEG (long edge 2560) for viewing.
+// HEIC tile grids are assembled by ffmpeg automatically, which can't be combined
+// with scaling in one pass, so this decodes full size first and then scales.
+func (m *Media) EnsurePhotoPreview(src string, f *FileRow) (string, error) {
+	out := m.previewPath(f, ".jpg")
+	if fileExists(out) {
+		return out, nil
+	}
+	if !m.Available() {
+		return "", errNoFFmpeg
+	}
+	err := m.once("p:"+out, func() error {
+		if fileExists(out) {
+			return nil
+		}
+		m.sem <- struct{}{}
+		defer func() { <-m.sem }()
+		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+			return err
+		}
+		full, tmp := out+".full.jpg", out+".tmp.jpg"
+		defer os.Remove(full)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := m.run(ctx, "-v", "error", "-y", "-i", src, "-frames:v", "1", "-q:v", "2", full); err != nil {
+			return err
+		}
+		scale := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease", previewEdge, previewEdge)
+		if err := m.run(ctx, "-v", "error", "-y", "-i", full, "-vf", scale, "-q:v", "3", tmp); err != nil {
+			os.Remove(tmp)
+			return err
+		}
+		return os.Rename(tmp, out)
+	})
+	return out, err
+}
+
+// LRFSibling returns a DJI low-res proxy next to the video, if there is one.
+func LRFSibling(src string) string {
+	base := strings.TrimSuffix(src, filepath.Ext(src))
+	for _, ext := range []string{".LRF", ".lrf"} {
+		if fileExists(base + ext) {
+			return base + ext
+		}
+	}
+	return ""
+}
+
+func (m *Media) VideoPreviewPath(f *FileRow) string { return m.previewPath(f, ".mp4") }
+
+type VideoPreviewState struct {
+	Ready   bool    `json:"ready"`
+	Running bool    `json:"running"`
+	Pct     float64 `json:"pct"`
+	Error   string  `json:"error,omitempty"`
+}
+
+// VideoPreview reports on, and if needed starts, a browser-playable copy of a video.
+func (m *Media) VideoPreview(src string, f *FileRow) VideoPreviewState {
+	if LRFSibling(src) != "" || fileExists(m.VideoPreviewPath(f)) {
+		return VideoPreviewState{Ready: true}
+	}
+	if !m.Available() {
+		return VideoPreviewState{Error: errNoFFmpeg.Error()}
+	}
+	out := m.VideoPreviewPath(f)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p, ok := m.progress[out]; ok {
+		return VideoPreviewState{Running: true, Pct: p}
+	}
+	if e, ok := m.failed[out]; ok {
+		delete(m.failed, out) // let the next request retry
+		return VideoPreviewState{Error: e}
+	}
+	m.progress[out] = 0
+	go func() {
+		m.heavy <- struct{}{}
+		err := m.transcode(src, out, f.Duration)
+		<-m.heavy
+		m.mu.Lock()
+		delete(m.progress, out)
+		if err != nil {
+			m.failed[out] = err.Error()
+		}
+		m.mu.Unlock()
+	}()
+	return VideoPreviewState{Running: true}
+}
+
+func (m *Media) transcode(src, out string, duration float64) error {
+	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+		return err
+	}
+	tmp := out + ".part.mp4"
+	scale := fmt.Sprintf("scale='if(gt(iw,ih),min(%d,iw),-2)':'if(gt(iw,ih),-2,min(%d,ih))'", videoEdge, videoEdge)
+	args := []string{"-v", "error", "-y", "-i", src, "-map", "0:v:0", "-map", "0:a:0?", "-vf", scale}
+	if runtime.GOOS == "darwin" {
+		args = append(args, "-c:v", "h264_videotoolbox", "-b:v", "4M", "-allow_sw", "1")
+	} else {
+		args = append(args, "-c:v", "libx264", "-preset", "veryfast", "-crf", "24")
+	}
+	args = append(args, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-ac", "2",
+		"-movflags", "+faststart", "-progress", "pipe:1", "-nostats", tmp)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, m.ffmpeg, args...)
+	hideWindow(cmd)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	sc := bufio.NewScanner(stdout)
+	for sc.Scan() {
+		line := sc.Text()
+		if v, ok := strings.CutPrefix(line, "out_time_us="); ok && duration > 0 {
+			if us, err := strconv.ParseFloat(v, 64); err == nil {
+				m.mu.Lock()
+				m.progress[out] = math.Max(0, math.Min(0.99, us/1e6/duration))
+				m.mu.Unlock()
+			}
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("%v: %s", err, lastLine(stderr.String()))
+	}
+	return os.Rename(tmp, out)
+}
