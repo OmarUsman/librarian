@@ -4,8 +4,8 @@ A small, portable photo and video library for an external drive. Put the app on 
 
 - One grid of every photo and video, grouped by month
 - Sidebar with All, Recents, Tags, Trash, Smart Folders and a Folders tree
-- Tags, ratings and notes stored in a SQLite database inside the library, not in folder names
-- Smart folders that fill themselves from rules (type, tags, rating, dates, text)
+- Tags and notes stored in a SQLite database inside the library, not in folder names
+- Smart folders that fill themselves from rules (type, tags, dates, text)
 - Search and filter by type
 - HEIC photos and videos preview in the browser; formats a browser can't play (10-bit 4:2:2, PCM audio) get a one-time preview conversion
 - Import with duplicate detection (md5) and verified copies
@@ -22,7 +22,7 @@ Like an Obsidian vault, a library is just a folder. The first time you open the 
   2026/2026-07/          all files taken that month
   unsorted/              files with no readable date
   .librarian/            hidden; the app's own data
-    library.db           tags, ratings, notes, smart folders, trash
+    library.db           tags, notes, smart folders, trash
     thumbs/ previews/    generated, safe to delete (Empty Cache rebuilds them)
 ```
 
@@ -75,7 +75,6 @@ Click the search field to see the filters. Pick one (or type it), then pick a va
 | `type:` | `type:video` |
 | `in:` | `in:july 2026`, `in:2025` |
 | `before:` / `after:` | `after:may 2026` |
-| `rating:` | `rating:4` (4 stars or more) |
 
 Plain text matches file names, folders, tags, captions and month names.
 
@@ -86,7 +85,6 @@ Plain text matches file names, folders, tags, captions and month names.
 | Click, Shift-click, Cmd/Ctrl-click | Select |
 | Space / Enter | Open |
 | Arrows | Move selection (Shift extends) |
-| 1–5, 0 | Rate, clear rating |
 | T | Add tags |
 | Cmd+Delete | Move to Trash (Put Back in Trash) |
 | / | Search |

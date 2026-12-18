@@ -66,9 +66,8 @@ function fmtShort(f) {
 const ICONS = {
   // from Lucide (ISC license): chevrons-up-down
   updown: 'M7 15l5 5 5-5M7 9l5-5 5 5',
-  // Lucide calendar, star, film, x
+  // Lucide calendar, film, x
   calendar: 'M8 2v4M16 2v4M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3 10h18',
-  star: 'M12 2.5l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.3l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z',
   film: 'M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM7 3v18M17 3v18M3 7.5h4M3 12h18M3 16.5h4M17 7.5h4M17 16.5h4',
   x: 'M18 6L6 18M6 6l12 12',
   // Lucide image
@@ -241,7 +240,6 @@ function viewTitle(v = S.view) {
 function matchSmart(f, r) {
   if (!r) return false;
   if (r.kind && f.k !== r.kind) return false;
-  if (r.minRating && f.r < r.minRating) return false;
   if (r.from && (!f.d || f.d < r.from)) return false;
   if (r.to && (!f.d || f.d > r.to)) return false;
   if (r.untagged && f.t.length) return false;
@@ -269,7 +267,6 @@ function matchToken(f, t) {
     case 'in': return ym === t.v;
     case 'before': return !!ym && ym < t.v;
     case 'after': return !!ym && ym > t.v;
-    case 'rating': return f.r >= t.v;
   }
   return true;
 }
@@ -420,7 +417,7 @@ const setTrash = guarded(async (ids, on) => {
 function editSmart(sf) {
   if (S.imp) return;
   const r = (sf && sf.rules) || {};
-  S.smartEdit = { id: sf ? sf.id : 0, name: sf ? sf.name : '', kind: r.kind || '', tags: [...(r.tags || [])], tagMode: r.tagMode || 'any', minRating: r.minRating || 0, from: r.from || '', to: r.to || '', text: r.text || '', untagged: !!r.untagged };
+  S.smartEdit = { id: sf ? sf.id : 0, name: sf ? sf.name : '', kind: r.kind || '', tags: [...(r.tags || [])], tagMode: r.tagMode || 'any', from: r.from || '', to: r.to || '', text: r.text || '', untagged: !!r.untagged };
   $('#sheetShade').hidden = false;
   $('#sheet').hidden = false;
   renderSmart();
@@ -434,7 +431,6 @@ function smartRules(E) {
   const r = {};
   if (E.kind) r.kind = E.kind;
   if (E.tags.length) { r.tags = E.tags; r.tagMode = E.tagMode; }
-  if (E.minRating) r.minRating = E.minRating;
   if (E.from) r.from = E.from;
   if (E.to) r.to = E.to;
   if (E.text.trim()) r.text = E.text.trim();
@@ -481,7 +477,6 @@ function renderSmart() {
       h('label', { text: 'Tags' }), h('div', { style: 'display:flex;flex-direction:column;gap:6px' }, tokens,
         E.tags.length > 1 ? h('div', {}, sel(E.tagMode, [['any', 'Has any of these tags'], ['all', 'Has all of these tags']], v => { E.tagMode = v; })) : null),
       h('label', { text: '' }), h('label', { for: 'sfUntagged', style: 'display:flex;gap:8px;align-items:center;color:var(--text)' }, untagged, 'Only items with no tags'),
-      h('label', { text: 'Rating' }), h('div', {}, sel(E.minRating, [['0', 'Any rating'], ['1', '★ or more'], ['2', '★★ or more'], ['3', '★★★ or more'], ['4', '★★★★ or more'], ['5', '★★★★★']], v => { E.minRating = +v; })),
       h('label', { text: 'Date' }), h('div', { style: 'display:flex;gap:8px;align-items:center' }, date(E.from, v => { E.from = v; }, 'From'), h('span', { class: 'lbl', text: 'to' }), date(E.to, v => { E.to = v; }, 'To')),
       h('label', { text: 'Contains' }), text),
     h('div', { class: 'sheet-buttons', style: 'align-items:center' }, live, h('span', { style: 'flex:1' }),
@@ -596,25 +591,22 @@ function tile(f) {
   img.src = thumbURL(f);
   el.append(img);
   if (f.k === 'video') el.append(h('span', { class: 'dur', text: fmtDur(f.du) }));
-  if (f.r) el.append(h('span', { class: 'stars', text: '★'.repeat(f.r) }));
   return el;
 }
 
-// ============ search with filters (type tag:, type:, in:, rating:, before:, after:) ============
+// ============ search with filters (type tag:, type:, in:, before:, after:) ============
 const FILTERS = [
   { k: 'tag', icon: 'tag', title: 'Has a tag', hint: 'name' },
   { k: 'type', icon: 'film', title: 'Photos or videos', hint: 'photo or video' },
   { k: 'in', icon: 'calendar', title: 'Taken in a month or year', hint: 'july 2026, 2025' },
   { k: 'before', icon: 'clock', title: 'Taken before', hint: 'month or year' },
   { k: 'after', icon: 'clock', title: 'Taken after', hint: 'month or year' },
-  { k: 'rating', icon: 'star', title: 'Rated at least', hint: '1 to 5 stars' },
 ];
 const SP = { open: false, items: [], hi: -1 };
 const periodLabel = v => (v.length === 4 ? v : `${MONTHS[+v.slice(5, 7) - 1]} ${v.slice(0, 4)}`);
 function tokenLabel(t) {
   if (t.k === 'tag') return S.tags.get(t.v)?.name || '?';
   if (t.k === 'type') return t.v === 'photo' ? 'Photos' : 'Videos';
-  if (t.k === 'rating') return `${'★'.repeat(t.v)}${t.v < 5 ? '+' : ''}`;
   return periodLabel(t.v);
 }
 function periods() {
@@ -637,7 +629,6 @@ function valuesFor(k, q) {
   const has = (...xs) => !q || xs.some(x => String(x).toLowerCase().includes(q));
   if (k === 'tag') return userTags().filter(t => has(t.name)).sort((a, b) => (b.n || 0) - (a.n || 0)).map(t => ({ tok: { k, v: t.id }, label: t.name, meta: (t.n || 0).toLocaleString(), dot: TAG_COLORS[t.id % TAG_COLORS.length] }));
   if (k === 'type') return [['photo', 'Photos'], ['video', 'Videos']].filter(([v, l]) => has(v, l)).map(([v, l]) => ({ tok: { k, v }, label: l, meta: S.files.filter(f => !f.x && f.k === v).length.toLocaleString() }));
-  if (k === 'rating') return [5, 4, 3, 2, 1].filter(n => has(n, '★'.repeat(n))).map(n => ({ tok: { k, v: n }, label: `${'★'.repeat(n)}${n < 5 ? ' or more' : ''}` }));
   const words = q.split(/\s+/).filter(Boolean);
   return periods().filter(p => { const l = `${periodLabel(p.v)} ${p.v}`.toLowerCase(); return words.every(w => l.includes(w)); })
     .map(p => ({ tok: { k, v: p.v }, label: periodLabel(p.v), meta: p.n.toLocaleString(), sub: p.v.length === 7 }));
@@ -704,7 +695,7 @@ function pickSuggestion(i) {
   applySearch();
 }
 function addToken(tok) {
-  // one type/in/before/after/rating at a time; tags stack
+  // one type/in/before/after at a time; tags stack
   S.tokens = S.tokens.filter(t => (tok.k === 'tag' ? !(t.k === 'tag' && t.v === tok.v) : t.k !== tok.k));
   S.tokens.push(tok);
   renderChips();
@@ -804,12 +795,6 @@ function moveSel(key, extend) {
 const selectedFiles = () => [...S.sel].map(id => S.byId.get(id)).filter(Boolean);
 
 // ============ edits ============
-const setRating = guarded(async (ids, r) => {
-  await api('/api/files/update', { ids, rating: r });
-  for (const id of ids) { const f = S.byId.get(id); if (f) f.r = r; }
-  renderNav(); renderGrid(true); renderInspector();
-  if (S.lb !== null) renderViewer();
-});
 const addTags = guarded(async (ids, names) => {
   if (!names.length) return;
   await api('/api/tags/apply', { ids, add: names });
@@ -826,8 +811,6 @@ const itemMenu = guarded(async (e, id) => {
   if (!S.sel.has(id)) select([id], id);
   const files = selectedFiles();
   const ids = files.map(f => f.id);
-  const ratings = new Set(files.map(f => f.r));
-  const cur = ratings.size === 1 ? files[0].r : -1;
   const many = files.length > 1;
   if (S.view.type === 'trash') {
     const c = await popupMenu([{ id: 'back', label: 'Put Back' }, { sep: true }, { id: 'empty', label: 'Empty Trash…' }], e.clientX, e.clientY);
@@ -839,7 +822,6 @@ const itemMenu = guarded(async (e, id) => {
     { id: 'open', label: 'Open', key: ' ', disabled: many },
     { id: 'reveal', label: NATIVE || S.config.platform === 'darwin' ? 'Show in Finder' : 'Show in Folder' },
     { sep: true },
-    { id: 'rate', label: 'Rate', items: [5, 4, 3, 2, 1].map(n => ({ id: 'r' + n, label: '★'.repeat(n), checked: cur === n })).concat([{ sep: true }, { id: 'r0', label: 'No Rating', checked: cur === 0 }]) },
     { id: 'tags', label: 'Add Tags…', key: 't' },
     { sep: true },
     { id: 'copy', label: many ? 'Copy Paths' : 'Copy Path', key: 'c', mods: 'cmd+alt' },
@@ -849,7 +831,6 @@ const itemMenu = guarded(async (e, id) => {
   if (!choice) return;
   if (choice === 'open') openViewer(id);
   else if (choice === 'reveal') reveal(ids[0]);
-  else if (/^r\d$/.test(choice)) setRating(ids, +choice[1]);
   else if (choice === 'tags') focusTagInput();
   else if (choice === 'copy') {
     const sep = S.config.platform === 'windows' ? '\\' : '/';
@@ -881,7 +862,7 @@ function renderInspector() {
       h('div', {}, h('div', { class: 'insp-name', text: plural(files.length, 'Item') }), h('div', { class: 'insp-sub', text: fmtBytes(files.reduce((n, f) => n + f.s, 0)) })));
   }
 
-  // tags / rating / caption
+  // tags / caption
   const counts = new Map();
   for (const f of files) for (const t of tagsOf(f)) counts.set(t.id, (counts.get(t.id) || 0) + 1);
   const chips = h('div', { class: 'chips' });
@@ -902,14 +883,8 @@ function renderInspector() {
   });
   chips.append(tagInput);
 
-  const ratings = new Set(files.map(f => f.r));
-  const cur = ratings.size === 1 ? files[0].r : 0;
-  const stars = h('div', { class: 'stars-ctl', role: 'group', 'aria-label': 'Rating' });
-  for (let i = 1; i <= 5; i++) stars.append(h('button', { class: i <= cur ? 'on' : '', text: '★', 'aria-label': `${i} star${i > 1 ? 's' : ''}`, onclick: () => setRating(ids, i === cur ? 0 : i) }));
-
   const card = h('div', { class: 'card' },
-    h('div', { class: 'row col' }, h('span', { class: 'k', text: 'Tags' }), chips),
-    h('div', { class: 'row' }, h('span', { class: 'k', text: 'Rating' }), stars));
+    h('div', { class: 'row col' }, h('span', { class: 'k', text: 'Tags' }), chips));
   if (one) {
     const cap = h('textarea', { class: 'caption', rows: 1, placeholder: 'Add a caption…', 'aria-label': 'Caption' });
     cap.value = one.no || '';
@@ -997,7 +972,6 @@ function renderViewer(media) {
   const top = h('div', { class: 'v-top', 'data-drag': true },
     h('button', { class: 'v-back', onclick: closeViewer, title: 'Back (Esc)' }, h('span', { html: icon('back', 18, 2) }), h('span', { text: viewTitle() })),
     h('div', { class: 'v-title', 'data-drag': true }, h('b', { text: f.n }), h('span', { text: `${fmtShort(f)} · ${(idx + 1).toLocaleString()} of ${S.order.length.toLocaleString()}` })),
-    h('span', { class: 'v-stars', html: '★'.repeat(f.r) + `<i>${'★'.repeat(5 - f.r)}</i>` }),
     h('button', { class: 'icon-btn' + (S.lbInfo ? ' on' : ''), 'aria-label': 'Info', title: 'Info (I)', html: icon('info'), onclick: () => { S.lbInfo = !S.lbInfo; localStorage.setItem('lbInfo', S.lbInfo ? '1' : '0'); renderViewer(false); } }),
     h('button', { class: 'icon-btn', 'aria-label': 'Show in Finder', title: 'Show in Finder', html: icon('folder'), onclick: () => reveal(f.id) }));
   let stage = $('.v-stage', v);
@@ -1461,7 +1435,6 @@ function onKey(e) {
     if (e.key === 'Escape' || (e.key === ' ' && e.target.tagName !== 'VIDEO')) { e.preventDefault(); closeViewer(); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); stepViewer(1); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); stepViewer(-1); }
-    else if (!mod && /^[0-5]$/.test(e.key)) setRating([S.lb], +e.key);
     else if (!mod && e.key.toLowerCase() === 'i') { S.lbInfo = !S.lbInfo; renderViewer(false); }
     return;
   }
@@ -1474,7 +1447,6 @@ function onKey(e) {
   else if (mod && e.key === ']') { e.preventDefault(); go(1); }
   else if ((e.key === ' ' || e.key === 'Enter') && S.anchor !== null) { e.preventDefault(); openViewer(S.anchor); }
   else if (e.key.startsWith('Arrow')) { e.preventDefault(); moveSel(e.key, e.shiftKey); }
-  else if (!mod && /^[0-5]$/.test(e.key) && S.sel.size) setRating([...S.sel], +e.key);
   else if (!mod && e.key.toLowerCase() === 't' && S.sel.size) { e.preventDefault(); focusTagInput(); }
 }
 
