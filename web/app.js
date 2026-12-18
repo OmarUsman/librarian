@@ -919,9 +919,12 @@ function renderInspector() {
     const focal = md.mm35 ? `${md.mm35} mm${md.mm && Math.round(md.mm) !== md.mm35 ? ` (${md.mm} mm actual)` : ''}` : md.mm ? `${md.mm} mm` : '';
     kids.push(infoCard('Camera', [['Camera', camera], ['Lens', lens], ['Exposure', exposure], ['Focal length', focal], ['Software', md.sw]]));
     // location
-    if (md.lat != null && md.lon != null) {
-      const coord = `${Math.abs(md.lat).toFixed(4)}° ${md.lat >= 0 ? 'N' : 'S'}, ${Math.abs(md.lon).toFixed(4)}° ${md.lon >= 0 ? 'E' : 'W'}`;
-      kids.push(infoCard('Location', [['Coordinates', coord], ['Altitude', md.alt != null ? `${Math.round(md.alt)} m` : '']],
+    const approx = md.lat == null && md.alat != null;
+    if (md.lat != null || approx) {
+      const coord = fmtCoord(approx ? md.alat : md.lat, approx ? md.alon : md.lon);
+      kids.push(infoCard('Location', approx
+        ? [['Coordinates', `≈ ${coord}`], ['Source', `${md.afrom}, ${fmtGap(md.agap)}`]]
+        : [['Coordinates', coord], ['Altitude', md.alt != null ? `${Math.round(md.alt)} m` : '']],
         h('div', { class: 'row' }, h('button', { class: 'btn small', text: S.config.platform === 'darwin' ? 'Show in Maps' : 'Show on Map', onclick: guarded(() => api('/api/map', { id: one.id })) }))));
     }
     // file
@@ -945,6 +948,8 @@ function renderInspector() {
   }
   box.replaceChildren(...kids);
 }
+const fmtCoord = (lat, lon) => `${Math.abs(lat).toFixed(4)}° ${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(4)}° ${lon >= 0 ? 'E' : 'W'}`;
+const fmtGap = sec => (sec < 60 ? 'same minute' : `${Math.round(sec / 60)} min apart`);
 const CODECS = { hevc: 'HEVC', h264: 'H.264', av1: 'AV1', vp9: 'VP9', prores: 'ProRes', aac: 'AAC', mp3: 'MP3', opus: 'Opus', ac3: 'Dolby Digital', eac3: 'Dolby Digital+', alac: 'Apple Lossless', flac: 'FLAC' };
 const codecName = c => (!c ? '' : c.startsWith('pcm_') ? 'PCM' : CODECS[c] || c.toUpperCase());
 function viewSummary() {
@@ -1052,7 +1057,8 @@ function renderViewer(media) {
     const md = f.md || {};
     if (md.make || md.model) rows.push(['Camera', [md.make, md.model].filter(Boolean).join(' ').replace(/^(\w+) \1 /i, '$1 ')]);
     if (md.f || md.exp || md.iso) rows.push(['Exposure', [md.f && `ƒ/${md.f}`, md.exp && `${md.exp} s`, md.iso && `ISO ${md.iso}`].filter(Boolean).join(' · ')]);
-    if (md.lat != null) rows.push(['Location', `${Math.abs(md.lat).toFixed(4)}° ${md.lat >= 0 ? 'N' : 'S'}, ${Math.abs(md.lon).toFixed(4)}° ${md.lon >= 0 ? 'E' : 'W'}`]);
+    if (md.lat != null) rows.push(['Location', fmtCoord(md.lat, md.lon)]);
+    else if (md.alat != null) rows.push(['Location', `≈ ${fmtCoord(md.alat, md.alon)}`]);
     if (f.w) rows.push(['Dimensions', `${f.w} × ${f.h}`]);
     if (f.k === 'video') rows.push(['Duration', fmtDur(f.du)]);
     if (md.fps) rows.push(['Frame rate', `${md.fps} fps`]);

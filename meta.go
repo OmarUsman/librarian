@@ -31,6 +31,11 @@ type Meta struct {
 	Color    string   `json:"color,omitempty"`
 	Bits     int      `json:"bits,omitempty"`
 	Audio    string   `json:"audio,omitempty"`
+	// Approximate location borrowed from the nearest shot with GPS (see InferLocations).
+	ALat  *float64 `json:"alat,omitempty"`
+	ALon  *float64 `json:"alon,omitempty"`
+	AGap  int      `json:"agap,omitempty"`  // seconds between the two shots
+	AFrom string   `json:"afrom,omitempty"` // file name it came from
 }
 
 func round(v float64, places int) float64 {

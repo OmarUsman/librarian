@@ -333,6 +333,7 @@ func (a *App) hImport(w http.ResponseWriter, r *http.Request) {
 			if a.onSource != nil {
 				a.onSource(opts.Source)
 			}
+			go a.InferLocations()
 			a.WarmThumbs()
 		}
 	}()
@@ -483,7 +484,10 @@ func (a *App) hMap(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var m Meta
-	if json.Unmarshal([]byte(raw), &m) != nil || m.Lat == nil || m.Lon == nil {
+	if json.Unmarshal([]byte(raw), &m) == nil && m.Lat == nil && m.ALat != nil {
+		m.Lat, m.Lon = m.ALat, m.ALon
+	}
+	if m.Lat == nil || m.Lon == nil {
 		httpErr(w, errors.New("this item has no location"), 404)
 		return
 	}

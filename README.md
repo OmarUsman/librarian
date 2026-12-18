@@ -7,7 +7,7 @@ A small, portable photo and video library for an external drive. Put the app on 
 - Tags and notes stored in a SQLite database inside the library, not in folder names
 - Smart folders that fill themselves from rules (type, tags, dates, text)
 - Search and filter by type
-- Camera, lens, exposure, location (with a Show in Maps button), frame rate, bit depth and audio details in the info panel
+- Camera, lens, exposure, location (with a Show in Maps button), frame rate, bit depth and audio details in the info panel. Shots without GPS borrow an approximate location from a shot with GPS taken within 30 minutes (stored in the database only, never in the file)
 - HEIC photos and videos preview in the browser; formats a browser can't play (10-bit 4:2:2, PCM audio) get a one-time preview conversion
 - Import with duplicate detection (md5) and verified copies
 - Originals are never re-encoded, compressed or modified
