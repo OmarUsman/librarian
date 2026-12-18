@@ -712,12 +712,9 @@ async function renderPlaces() {
   if (S.view.type !== 'places') return;
   G.map.resize();
   G.map.getSource('photos').setData(data);
-  if (!G.fitted && list.length) {
-    G.fitted = true;
-    const xs = list.map(f => locOf(f));
-    const b = xs.reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [180, 90, -180, -90]);
-    G.map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 80, maxZoom: 11, duration: 0 });
-  }
+  G.list = list;
+  if (G.focus) { G.fitted = true; G.map.jumpTo({ center: G.focus, zoom: 15 }); G.focus = null; }
+  else if (!G.fitted && list.length) { G.fitted = true; globeHome(false); }
 }
 // A calm map for Places: dark land, soft water, faint borders, big roads only when
 // zoomed in, and just country and city names. Vector tiles from OpenFreeMap (free, no key).
@@ -743,24 +740,41 @@ function placesStyle() {
         paint: { 'line-color': '#34363c', 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 7, 0.4, 12, 1.6, 16, 5] } },
       { id: 'streets', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 13, filter: ['in', ['get', 'class'], ['literal', ['secondary', 'tertiary', 'minor']]],
         paint: { 'line-color': '#2c2e33', 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 13, 0.5, 17, 4] } },
+      { id: 'runways', type: 'line', source: 'omt', 'source-layer': 'aeroway', minzoom: 10, filter: ['in', ['get', 'class'], ['literal', ['runway', 'taxiway']]],
+        paint: { 'line-color': '#303238', 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 10, 1, 15, 12] } },
       label('countries', ['==', ['get', 'class'], 'country'], ['interpolate', ['linear'], ['zoom'], 1, 10, 5, 14], '#8b8e96', { maxzoom: 7, layout: { 'text-transform': 'uppercase', 'text-letter-spacing': 0.18 } }),
       label('cities', ['==', ['get', 'class'], 'city'], ['interpolate', ['linear'], ['zoom'], 3, 11, 10, 15], '#c9cbd1', { minzoom: 3 }),
       label('towns', ['in', ['get', 'class'], ['literal', ['town', 'suburb']]], 12, '#9a9da5', { minzoom: 10 }),
     ],
   };
 }
+// Fly out to show everything currently in Places (the Home button, and the first view).
+function globeHome(animate = true) {
+  const list = G.list || [];
+  if (!G.map) return;
+  if (!list.length) return G.map.flyTo({ center: [0, 20], zoom: 1.4, duration: animate ? 1200 : 0 });
+  const b = list.map(locOf).reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [180, 90, -180, -90]);
+  G.map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 80, maxZoom: 11, duration: animate ? 1400 : 0 });
+}
+const HOME_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5"/></svg>';
 function globeReady(container) {
   if (G.map) return Promise.resolve();
   if (G.loading) return G.loading;
   G.loading = (async () => {
-    const ml = (G.lib = await import('/vendor/maplibre/maplibre-gl.mjs'));
-    if (!document.querySelector('link[href$="maplibre-gl.css"]')) document.head.append(h('link', { rel: 'stylesheet', href: '/vendor/maplibre/maplibre-gl.css' }));
+    const ml = await mapLib();
     const map = new ml.Map({
       container, attributionControl: false, renderWorldCopies: false, maxPitch: 0, dragRotate: false,
       center: [0, 20], zoom: 1.4,
       style: placesStyle(),
     });
     map.addControl(new ml.AttributionControl({ compact: true, customAttribution: '© OpenStreetMap contributors · OpenFreeMap' }), 'bottom-right');
+    map.addControl({
+      onAdd() {
+        const btn = h('button', { type: 'button', class: 'globe-home', title: 'Show all places (H)', 'aria-label': 'Show all places', html: HOME_SVG, onclick: () => globeHome() });
+        return (this.el = h('div', { class: 'maplibregl-ctrl maplibregl-ctrl-group' }, btn));
+      },
+      onRemove() { this.el.remove(); },
+    }, 'bottom-right');
     map.addControl(new ml.NavigationControl({ showCompass: false }), 'bottom-right');
     await new Promise(r => map.once('load', r));
     map.addSource('photos', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, cluster: true, clusterRadius: 56, clusterMaxZoom: 17, clusterProperties: { cover: ['max', ['get', 'id']] } });
@@ -1190,7 +1204,7 @@ function renderInspector() {
       kids.push(infoCard('Location', approx
         ? [['Coordinates', md.asrc === 'track' ? coord : `≈ ${coord}`], ['Source', md.asrc === 'track' ? `GPS track ${md.afrom}` : `${md.afrom}, ${fmtGap(md.agap)}`]]
         : [['Coordinates', coord], ['Altitude', md.alt != null ? `${Math.round(md.alt)} m` : '']],
-        h('div', { class: 'row map-row' }, mapView(approx ? md.alat : md.lat, approx ? md.alon : md.lon, guarded(() => api('/api/map', { id: one.id }))))));
+        h('div', { class: 'row map-row' }, mapView(approx ? md.alat : md.lat, approx ? md.alon : md.lon, () => showInPlaces(one)))));
     }
     // file
     const video = one.k === 'video' ? [codecName(one.vc), md.bits && `${md.bits}-bit`, md.color].filter(Boolean).join(' · ') : '';
@@ -1214,26 +1228,42 @@ function renderInspector() {
   box.replaceChildren(...kids);
 }
 const fmtCoord = (lat, lon, d = 4) => `${Math.abs(lat).toFixed(d)}° ${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(d)}° ${lon >= 0 ? 'E' : 'W'}`;
-// A small map of OpenStreetMap tiles (served and cached by Librarian), centred on lat/lon.
+// The small map in the info panel: one MapLibre map in the same style as Places,
+// moved into each Location card and re-centred, so only one map ever exists.
+const MINI = { map: null, el: null, pin: null, loading: null, onclick: null };
 function mapView(lat, lon, onclick) {
-  const z = 14, W = 256, H = 150, T = 256;
-  const n = 2 ** z;
-  const px = ((lon + 180) / 360) * n * T;
-  const r = (lat * Math.PI) / 180;
-  const py = ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n * T;
-  const left = px - W / 2, top = py - H / 2;
-  const tiles = [];
-  for (let ty = Math.floor(top / T); ty <= Math.floor((top + H) / T); ty++) {
-    for (let tx = Math.floor(left / T); tx <= Math.floor((left + W) / T); tx++) {
-      if (ty < 0 || ty >= n) continue;
-      const x = ((tx % n) + n) % n;
-      tiles.push(h('img', { src: `/tile/${z}/${x}/${ty}`, alt: '', draggable: 'false',
-        style: `left:${Math.round(tx * T - left)}px;top:${Math.round(ty * T - top)}px` }));
-    }
+  if (!MINI.el) {
+    MINI.el = h('div', { class: 'map', role: 'button', title: 'Show in Places' }, h('div', { class: 'map-gl' }), h('span', { class: 'map-pin' }), h('span', { class: 'map-credit', text: '© OpenStreetMap' }));
+    MINI.el.addEventListener('click', () => MINI.onclick && MINI.onclick());
   }
-  return h('div', { class: 'map', role: 'button', title: 'Show in Maps', onclick },
-    h('div', { class: 'map-tiles' }, tiles), h('span', { class: 'map-pin' }),
-    h('span', { class: 'map-credit', text: '© OpenStreetMap' }));
+  MINI.onclick = onclick;
+  MINI.center = [lon, lat];
+  miniReady().then(() => { MINI.map.resize(); MINI.map.jumpTo({ center: MINI.center, zoom: 12 }); }).catch(() => {});
+  return MINI.el;
+}
+function miniReady() {
+  if (MINI.map) return Promise.resolve();
+  if (MINI.loading) return MINI.loading;
+  MINI.loading = (async () => {
+    const ml = await mapLib();
+    const style = placesStyle();
+    style.projection = { type: 'mercator' };
+    MINI.map = new ml.Map({ container: MINI.el.querySelector('.map-gl'), style, center: MINI.center, zoom: 12, interactive: false, attributionControl: false, fadeDuration: 0 });
+  })();
+  return MINI.loading;
+}
+// Open Places zoomed in on this item.
+function showInPlaces(f) {
+  G.focus = locOf(f);
+  if (S.view.type === 'places' && G.map) { G.map.flyTo({ center: G.focus, zoom: 15, duration: 1200 }); G.focus = null; return; }
+  setView({ type: 'places', id: null });
+}
+async function mapLib() {
+  if (!G.lib) {
+    G.lib = await import('/vendor/maplibre/maplibre-gl.mjs');
+    if (!document.querySelector('link[href$="maplibre-gl.css"]')) document.head.append(h('link', { rel: 'stylesheet', href: '/vendor/maplibre/maplibre-gl.css' }));
+  }
+  return G.lib;
 }
 const fmtGap = sec => (sec < 60 ? 'same minute' : `${Math.round(sec / 60)} min apart`);
 const CODECS = { hevc: 'HEVC', h264: 'H.264', av1: 'AV1', vp9: 'VP9', prores: 'ProRes', aac: 'AAC', mp3: 'MP3', opus: 'Opus', ac3: 'Dolby Digital', eac3: 'Dolby Digital+', alac: 'Apple Lossless', flac: 'FLAC' };
@@ -1924,6 +1954,7 @@ function onKey(e) {
   else if ((e.key === ' ' || e.key === 'Enter') && S.anchor !== null) { e.preventDefault(); openViewer(S.anchor); }
   else if (e.key.startsWith('Arrow')) { e.preventDefault(); moveSel(e.key, e.shiftKey); }
   else if (!mod && e.key.toLowerCase() === 't' && S.sel.size) { e.preventDefault(); focusTagInput(); }
+  else if (!mod && e.key.toLowerCase() === 'h' && S.view.type === 'places') { e.preventDefault(); globeHome(); }
 }
 
 function wire() {
