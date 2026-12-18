@@ -128,6 +128,28 @@ func main() {
 			fmt.Printf("added %s: %d points, %s – %s\n", t.Name, t.Points, time.Unix(t.Start, 0).Format(time.DateTime), time.Unix(t.End, 0).Format(time.DateTime))
 		}
 		fmt.Println("located from tracks:", app.InferLocations())
+	case "zones": // re-zone camera videos timed in UTC: Librarian zones [apply]
+		apply := fl.NArg() > 0 && fl.Arg(fl.NArg()-1) == "apply"
+		ch, err := app.FixZones(!apply)
+		if err != nil {
+			fail(err)
+		}
+		how := map[string]int{}
+		moved := 0
+		for _, c := range ch {
+			how[c.How]++
+			if c.NewMonth {
+				moved++
+				fmt.Println("other month:", c.Path, c.From, "->", c.To)
+			}
+		}
+		if os.Getenv("ZONES_ALL") != "" {
+			for _, c := range ch {
+				fmt.Println(c.Path, c.From, "->", c.To, c.How)
+			}
+		}
+		fmt.Printf("%d to change %v, %d would be in another month; applied=%v\n", len(ch), how, moved, apply)
+		return
 	case "describe": // print what Librarian reads from files; changes nothing
 		for _, p := range fl.Args() {
 			st, err := os.Stat(p)

@@ -112,11 +112,15 @@ func (a *App) Import(o ImportOptions) (res *ImportResult, err error) {
 	}
 	defer func() { a.Jobs.Finish("import", res, err) }()
 
-	loc := time.Local
+	// With no zone given, each file's zone is worked out (see zone.go).
+	var fixed *time.Location
 	if o.TZ != "" {
-		if loc, err = time.LoadLocation(o.TZ); err != nil {
+		if fixed, err = time.LoadLocation(o.TZ); err != nil {
 			return res, fmt.Errorf("unknown timezone %q", o.TZ)
 		}
+	}
+	if strings.TrimSpace(o.Source) == "" {
+		return res, errors.New("choose a folder to import from")
 	}
 	src, err := filepath.Abs(strings.TrimSpace(o.Source))
 	if err != nil {
@@ -159,6 +163,14 @@ func (a *App) Import(o ImportOptions) (res *ImportResult, err error) {
 		}
 	}
 
+	// Pass 1: skip duplicates and read each new file's date.
+	type pending struct {
+		path   string
+		st     os.FileInfo
+		row    *FileRow
+		method string
+	}
+	var todo []*pending
 	for _, p := range files {
 		a.Jobs.Inc("import")
 		st, err := os.Stat(p)
@@ -204,7 +216,54 @@ func (a *App) Import(o ImportOptions) (res *ImportResult, err error) {
 			continue
 		}
 
-		row, method := a.describe(p, st, loc)
+		row, method := a.describe(p, st, time.UTC)
+		batch[size] = append(batch[size], &batchItem{path: p, sum: sum})
+		todo = append(todo, &pending{p, st, row, method})
+	}
+
+	// Times known only in UTC get their zone now, when every iPhone shot in
+	// this import can help.
+	zones := newZoneFinder(time.Local)
+	if fixed == nil {
+		zones.addLibrary(a.DB)
+		for _, t := range todo {
+			if strings.Contains(t.row.Meta, `"make":"Apple"`) {
+				zones.add(t.row.Taken)
+			}
+		}
+		zones.sort()
+	}
+	for _, t := range todo {
+		if t.method != "container" && t.method != "mtime" {
+			continue
+		}
+		at, _, ok := parseTaken(t.row.Taken)
+		if !ok {
+			continue
+		}
+		loc, how := fixed, "chosen"
+		if loc == nil {
+			var cam *int
+			if t.row.Kind == "video" {
+				cam = cameraOffset(t.path)
+			}
+			loc, how = zones.zone(at, cam)
+		}
+		lt := at.In(loc)
+		t.row.Day, t.row.Taken = lt.Format("2006-01-02"), lt.Format("2006-01-02T15:04:05-07:00")
+		t.method += " · " + how
+	}
+
+	// Pass 2: copy into month folders. Progress counts both passes.
+	if !o.DryRun {
+		a.Jobs.SetTotal("import", len(files)+len(todo))
+	}
+	for _, t := range todo {
+		p, st, row, method := t.path, t.st, t.row, t.method
+		if !o.DryRun {
+			a.Jobs.Inc("import")
+		}
+		size := st.Size()
 		res.Methods[method]++
 		dir := "unsorted"
 		if row.Day != "" {
@@ -216,7 +275,6 @@ func (a *App) Import(o ImportOptions) (res *ImportResult, err error) {
 		}
 		rel := a.uniqueRel(dir, row.Name, reserved)
 		reserved[rel] = true
-		batch[size] = append(batch[size], &batchItem{path: p, sum: sum})
 		res.New++
 		res.NewBytes += size
 		if o.DryRun {

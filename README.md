@@ -56,19 +56,28 @@ Commands, from a terminal (on Mac the program is `Librarian.app/Contents/MacOS/L
 ```bash
 Librarian scan --library /Volumes/MyDrive/library     # pick up files added or moved on disk
 Librarian describe IMG_0001.HEIC                      # print the date and details Librarian reads from a file
-Librarian import --library /Volumes/MyDrive/library --source ../ingest --tz America/Toronto --dry-run
-Librarian import --library /Volumes/MyDrive/library --source ../ingest --tz Asia/Shanghai --tags 2026-china
+Librarian import --library /Volumes/MyDrive/library --source ../ingest --dry-run
+Librarian import --library /Volumes/MyDrive/library --source ../ingest --tags 2026-china
+Librarian zones                                       # show camera files whose time zone would change; "zones apply" saves it
 ```
 
-Without `--library`, commands use the library the app opened last. `--tz` is only used for videos that have no local time embedded. Photos use the camera's own clock.
+Without `--library`, commands use the library the app opened last. Time zones are worked out per file (below); `--tz Asia/Shanghai` forces one zone instead.
 
 ### How files are dated
 
 1. Photo EXIF capture time (camera wall clock)
 2. DJI filename timestamp
 3. iPhone `com.apple.quicktime.creationdate`
-4. Video container creation time, converted to `--tz`
-5. File modification time in `--tz`
+4. Video container creation time (UTC), put in the right time zone
+5. File modification time, the same way
+
+Camera clocks are often left on home time while travelling, so camera files whose real moment is known (a UTC time, or a time with its offset) get their zone from evidence, in this order:
+
+- an iPhone shot (in the library or the same import): one up to 6 hours later, else the last one up to 14 days before, else one up to 36 hours later
+- the zone the camera recorded (Sony clips and photos), unless it is within an hour of home, which usually means the camera missed daylight saving
+- home: this computer's time zone
+
+Only the database changes; files are not moved. Rescans apply the same rules to new files.
 
 ### Search
 

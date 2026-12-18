@@ -175,6 +175,9 @@ input[type=range] { accent-color: var(--accent); }
 .month-head { display: flex; align-items: baseline; gap: 10px; padding: 20px 0 10px; }
 .month-head h2 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.3px; }
 .month-head .meta { color: var(--sub); }
+.sel-month { margin-left: auto; align-self: center; border: 0; background: rgba(255, 255, 255, 0.07); color: var(--accent); font: inherit; font-weight: 500; padding: 3px 10px; border-radius: 999px; opacity: 0; transition: opacity 0.12s; }
+.month:hover .sel-month, .sel-month:focus-visible, .sel-month.on { opacity: 1; }
+.sel-month:hover { background: rgba(255, 255, 255, 0.12); }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr)); gap: 3px; }
 .tile { aspect-ratio: 1; position: relative; background: #2a2a2d; }
 .tile img { width: 100%; height: 100%; object-fit: cover; display: block; -webkit-user-drag: none; }
@@ -278,6 +281,8 @@ input[type=range] { accent-color: var(--accent); }
 .from-row { display: flex; gap: 8px; align-items: center; min-width: 0; }
 .path { flex: 1; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.08); overflow: hidden; white-space: nowrap; min-width: 0; }
 .path span { overflow: hidden; text-overflow: ellipsis; }
+button.path { color: var(--text); font: inherit; text-align: left; cursor: default; }
+button.path:hover:not(:disabled) { background: rgba(255, 255, 255, 0.09); }
 .tokens { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; min-height: 26px; padding: 2px 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.08); }
 .summary { border-radius: 10px; background: rgba(255, 255, 255, 0.05); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-height: 76px; justify-content: center; }
 .summary .nums { display: flex; gap: 22px; }
@@ -490,3 +495,5 @@ input[type=range] { accent-color: var(--accent); }
 .map-credit { position: absolute; z-index: 2; left: 6px; bottom: 3px; font-size: 9px; color: rgba(255, 255, 255, 0.45); pointer-events: none; }
 .globe-home { display: flex !important; align-items: center; justify-content: center; color: #e8e8ea; }
 .globe-home:hover { background: rgba(255, 255, 255, 0.08) !important; }
+.tz-auto { padding-top: 4px; }
+.tz-auto .hint { margin-top: 2px; }

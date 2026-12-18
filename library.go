@@ -288,6 +288,7 @@ func (h *Host) routes(web http.Handler) http.Handler {
 	mux.HandleFunc("POST /api/libraries/forget", h.hForget)
 	mux.HandleFunc("POST /api/libraries/close", h.hClose)
 	mux.HandleFunc("POST /api/libraries/reveal", h.hReveal)
+	mux.HandleFunc("POST /api/pick-folder", hPickFolder)
 	lib := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a := h.current()
 		if a == nil {

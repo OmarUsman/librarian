@@ -671,8 +671,11 @@ function renderGrid(keepScroll) {
     const meta = [photos && plural(photos, 'photo'), videos && plural(videos, 'video')].filter(Boolean).join(' · ');
     const tiles = h('div', { class: 'tiles' });
     for (const f of fs) tiles.append(tile(f));
+    const ids = fs.map(f => f.id);
     frag.append(h('section', { class: 'month', 'data-month': k },
-      h('div', { class: 'month-head' }, h('h2', { text: S.view.type === 'recent' ? k : monthTitle(k) }), h('span', { class: 'meta', text: meta })), tiles));
+      h('div', { class: 'month-head' }, h('h2', { text: S.view.type === 'recent' ? k : monthTitle(k) }), h('span', { class: 'meta', text: meta }),
+        h('button', { class: 'sel-month', text: 'Select', title: 'Select everything in this month (⌘-click to add to the selection)', onclick: e => selectGroup(ids, e) })),
+      tiles));
   }
   grid.replaceChildren();
   if (S.view.type === 'trash' && list.length) {
@@ -1038,7 +1041,22 @@ function wireSearch() {
 // ============ selection ============
 function syncSel() {
   for (const t of $$('#grid .tile')) t.classList.toggle('sel', S.sel.has(+t.dataset.id));
+  for (const sec of $$('#grid section.month')) {
+    const b = sec.querySelector('.sel-month');
+    if (!b) continue;
+    const ts = sec.querySelectorAll('.tile');
+    const all = ts.length > 0 && [...ts].every(t => S.sel.has(+t.dataset.id));
+    b.textContent = all ? 'Deselect' : 'Select';
+    b.classList.toggle('on', all);
+  }
   renderToolbar();
+}
+// The month header's Select button: select the month, or add it with ⌘/Shift; Deselect when all are in.
+function selectGroup(ids, e) {
+  const all = ids.every(id => S.sel.has(id));
+  if (all) { for (const id of ids) S.sel.delete(id); syncSel(); renderInspector(); return; }
+  if (e.metaKey || e.ctrlKey || e.shiftKey) { for (const id of ids) S.sel.add(id); S.anchor = ids[0]; syncSel(); renderInspector(); return; }
+  select(ids, ids[0]);
 }
 function select(ids, anchor) {
   S.sel = new Set(ids);
@@ -1537,9 +1555,8 @@ async function preparePreview(f, vid, msg) {
 // ============ import sheet ============
 function openImport() {
   if (S.imp) return;
-  const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const curTag = S.view.type === 'tag' ? S.tags.get(S.view.id)?.name : '';
-  S.imp = { source: S.config.ingest || '', tz: local, tags: curTag ? [curTag] : [], check: null, checking: false, running: false, done: null, token: 0 };
+  S.imp = { source: S.config.ingest || '', tags: curTag ? [curTag] : [], check: null, checking: false, running: false, done: null, token: 0 };
   $('#sheetShade').hidden = false;
   $('#sheet').hidden = false;
   renderSheet();
@@ -1557,26 +1574,16 @@ function renderSheet() {
   const sheet = $('#sheet');
   const local = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-  let from;
-  if (NATIVE) {
-    from = h('div', { class: 'from-row' },
-      h('span', { class: 'path', title: I.source }, h('span', { html: icon('folder', 14, 2), style: 'color:var(--accent);display:flex' }), h('span', { text: I.source || 'No folder chosen' })),
-      h('button', { class: 'btn', text: 'Choose…', disabled: I.running, onclick: guarded(async () => {
-        const p = await nat({ cmd: 'pickFolder', start: I.source });
-        if (p) { I.source = p; renderSheet(); runCheck(); }
-      }) }));
-  } else {
-    const inp = h('input', { class: 'field', value: I.source, spellcheck: 'false', 'aria-label': 'Folder to import from' });
-    inp.addEventListener('change', () => { I.source = inp.value.trim(); runCheck(); });
-    from = inp;
-  }
+  const choose = guarded(async () => {
+    const p = await pickFolder(I.source, 'Choose a folder to import from');
+    if (p) { I.source = p; renderSheet(); runCheck(); }
+  });
+  const from = h('div', { class: 'from-row' },
+    h('button', { class: 'path', title: I.source, disabled: I.running, onclick: choose },
+      h('span', { html: icon('folder', 14, 2), style: 'color:var(--accent);display:flex' }), h('span', { text: I.source || 'No folder chosen' })),
+    h('button', { class: 'btn', text: 'Choose…', disabled: I.running, onclick: choose }));
 
-  const zones = Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : [local, 'UTC'];
-  const tzSel = h('select', { class: 'popup', disabled: I.running, 'aria-label': 'Time zone' },
-    h('option', { value: local, text: `${local.replace(/_/g, ' ')} (this Mac)` }),
-    zones.filter(z => z !== local).map(z => h('option', { value: z, text: z.replace(/_/g, ' ') })));
-  tzSel.value = I.tz;
-  tzSel.addEventListener('change', () => { I.tz = tzSel.value; runCheck(); });
+  const home = local.split('/').pop().replace(/_/g, ' ');
 
   const tokens = h('div', { class: 'tokens' }, I.tags.map((t, i) => h('span', { class: 'chip' }, t, h('button', { 'aria-label': `Remove ${t}`, text: '×', onclick: () => { I.tags.splice(i, 1); renderSheet(); } }))));
   const tagIn = h('input', { class: 'tag-input', list: 'tagList', placeholder: I.tags.length ? '' : 'Add tag', 'aria-label': 'Tags', disabled: I.running });
@@ -1608,6 +1615,7 @@ function renderSheet() {
         h('div', {}, h('div', { class: 'num', text: r.duplicates.toLocaleString() }), h('div', { class: 'lbl', text: 'already in library' })),
         h('div', {}, h('div', { class: 'num', text: r.undated.toLocaleString() }), h('div', { class: 'lbl', text: 'no date' }))),
       months ? h('div', { class: 'months', text: months }) : null,
+      zoneLine(r.methods, home),
       r.failed ? h('div', { class: 'err', text: `${plural(r.failed, 'file')} failed to copy` }) : null,
       (r.errors || []).slice(0, 4).map(e => h('div', { class: 'err', text: e })));
   } else summary = h('div', { class: 'summary' }, h('div', { class: 'lbl', text: 'Choose a folder to import from.' }));
@@ -1622,10 +1630,18 @@ function renderSheet() {
     h('div', {}, h('h2', { text: 'Import Photos and Videos' }), h('p', { text: 'Copies new files into the library by date. Duplicates are skipped and nothing is re-encoded.' })),
     h('div', { class: 'form' },
       h('label', { text: 'From' }), from,
-      h('label', { text: 'Time zone' }), h('div', {}, tzSel, h('div', { class: 'hint', text: 'Used only for videos with no time of their own.' })),
+      h('label', { text: 'Time zone' }), h('div', { class: 'tz-auto' }, h('div', { text: 'Automatic' }),
+        h('div', { class: 'hint', text: `Camera clips are put in the zone of your iPhone shots from the same trip, else the camera’s own, else ${home}.` })),
       h('label', { text: 'Tags' }), tokens),
     summary,
     h('div', { class: 'sheet-buttons' }, buttons));
+}
+// "Time zones: 120 from iPhone shots · 3 from the camera · 2 Toronto"
+function zoneLine(methods, home) {
+  const n = { iphone: 0, camera: 0, home: 0 };
+  for (const [k, v] of Object.entries(methods || {})) { const how = k.split(' · ')[1]; if (how in n) n[how] += v; }
+  const parts = [n.iphone && `${n.iphone.toLocaleString()} from iPhone shots`, n.camera && `${n.camera.toLocaleString()} from the camera`, n.home && `${n.home.toLocaleString()} ${home}`].filter(Boolean);
+  return parts.length ? h('div', { class: 'months', text: `Time zones: ${parts.join(' · ')}` }) : null;
 }
 async function importJob(body) {
   // Wait for an earlier check to finish: the server runs one import job at a time.
@@ -1653,7 +1669,7 @@ async function runCheck() {
   I.checking = true; I.check = null; I.error = null;
   renderSheet();
   try {
-    const r = await importJob({ source: I.source, tz: I.tz, tags: [], dry_run: true });
+    const r = await importJob({ source: I.source, tags: [], dry_run: true });
     if (S.imp === I && I.token === token) I.check = r;
   } catch (e) {
     if (S.imp === I && I.token === token) I.error = e.message;
@@ -1665,7 +1681,7 @@ const runImport = async () => {
   if (!I) return;
   I.running = true; renderSheet();
   try {
-    I.done = await importJob({ source: I.source, tz: I.tz, tags: I.tags, dry_run: false });
+    I.done = await importJob({ source: I.source, tags: I.tags, dry_run: false });
     await load();
   } catch (e) { I.error = e.message; }
   I.running = false;
@@ -1698,8 +1714,13 @@ const welcomeDo = fn => async (...a) => {
 const openLib = welcomeDo(async path => { await api('/api/libraries/open', { path }); await enterLibrary(); });
 const createLib = welcomeDo(async () => { await api('/api/libraries/create', { parent: W.parent, name: W.name }); await enterLibrary(); });
 const forgetLib = welcomeDo(async path => { await api('/api/libraries/forget', { path }); W.libs = await api('/api/libraries'); });
+// The system folder dialog: the Mac window's own, or one the server shows for the browser.
+async function pickFolder(start, prompt) {
+  if (NATIVE) return nat({ cmd: 'pickFolder', start });
+  return (await api('/api/pick-folder', { start: start || '', prompt: prompt || 'Choose a folder' })).path || '';
+}
 async function chooseFolder(start, then) {
-  const p = await nat({ cmd: 'pickFolder', start });
+  const p = await pickFolder(start);
   if (p) then(p);
 }
 async function enterLibrary() {
@@ -1783,7 +1804,7 @@ function renderWelcome() {
           h('button', { class: 'btn primary', text: 'Create', onclick: () => { W.mode = 'create'; W.error = ''; renderWelcome(); } })),
         h('div', { class: 'w-row' },
           h('div', { class: 'txt' }, h('b', { text: 'Open folder as library' }), h('span', { text: 'Use a folder you already have. Librarian keeps its data in a hidden .librarian folder inside it.' })),
-          h('button', { class: 'btn', text: 'Open', disabled: W.busy, onclick: () => (NATIVE ? chooseFolder(W.parent, openLib) : (W.mode = 'open', W.error = '', renderWelcome())) }))));
+          h('button', { class: 'btn', text: 'Open', disabled: W.busy, onclick: () => chooseFolder(W.parent, openLib) }))));
   }
   box.replaceChildren(...kids, h('div', { class: 'w-main' }, top, body));
 }
@@ -1853,16 +1874,14 @@ const createLibraryFlow = guarded(async () => {
   const name = (prompt('Name for the new library:', 'Library') || '').trim();
   if (!name) return;
   let parent;
-  if (NATIVE) parent = await nat({ cmd: 'pickFolder', start: S.config.library ? parentOf(S.config.library) : '' });
-  else parent = (prompt('Folder to create it in (full path):', S.config.library ? parentOf(S.config.library) : '') || '').trim();
+  parent = await pickFolder(S.config.library ? parentOf(S.config.library) : '', 'Choose where to create the library');
   if (!parent) return;
   await api('/api/libraries/create', { parent, name });
   await enterLibrary();
 });
 const switchLibraryFlow = guarded(async () => {
   let path;
-  if (NATIVE) path = await nat({ cmd: 'pickFolder', start: S.config.library ? parentOf(S.config.library) : '' });
-  else path = (prompt('Folder to open as a library (full path):', '') || '').trim();
+  path = await pickFolder(S.config.library ? parentOf(S.config.library) : '', 'Choose a folder to open as a library');
   if (path) await switchTo(path);
 });
 const emptyCache = guarded(async () => {

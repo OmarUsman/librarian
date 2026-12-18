@@ -227,6 +227,12 @@ func (a *App) Scan() (res ScanResult, err error) {
 			res.Added++
 		}
 	}
+	// New files were dated in this computer's zone; fix any that were taken elsewhere.
+	if res.Added > 0 {
+		if _, err := a.FixZones(false); err != nil {
+			log.Println("time zones:", err)
+		}
+	}
 	return res, nil
 }
 
