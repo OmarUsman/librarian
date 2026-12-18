@@ -78,6 +78,13 @@ Click the search field to see the filters. Pick one (or type it), then pick a va
 | `type:` | `type:video` |
 | `in:` | `in:july 2026`, `in:2025` |
 | `before:` / `after:` | `after:may 2026` |
+| `camera:` | `camera:Sony` (every Sony), `camera:Apple iPhone 17` |
+| `lens:` | `lens:E PZ 16-50mm F3.5-5.6 OSS` |
+| `fps:` | `fps:60` |
+| `res:` | `res:4K`, `res:1080p` (videos) |
+| `has:` | `has:location`, `has:nolocation`, `has:caption`, `has:notags` |
+
+Plain text works too: typing `iphone`, `60fps` or `4k` suggests the matching filter, and Enter turns it into a chip.
 
 Plain text matches file names, folders, tags, captions and month names.
 

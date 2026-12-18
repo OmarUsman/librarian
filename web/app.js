@@ -184,10 +184,37 @@ const lastUsed = f => Math.max(f.o || 0, f.c || 0);
 // The cache key changes per library and when its cache is emptied, so the browser never shows stale thumbnails.
 const thumbURL = f => `/thumb/${f.id}?v=${f.m}&c=${S.config.cache}`;
 const dirOf = p => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+// ---- camera details used by search (from f.md, see meta.go) ----
+function cameraOf(f) {
+  const md = f.md || {};
+  let make = md.make || '';
+  if (make.length > 3 && make === make.toUpperCase()) make = make[0] + make.slice(1).toLowerCase();
+  const model = md.model || '';
+  if (!make) return model;
+  return model.toLowerCase().startsWith(make.toLowerCase()) ? model : [make, model].filter(Boolean).join(' ');
+}
+function lensOf(f) {
+  const md = f.md || {};
+  let lens = md.lens && md.model && md.lens.startsWith(md.model) ? md.lens.slice(md.model.length).trim() : md.lens || '';
+  lens = lens.replace(/\s*\d+(\.\d+)?\s*mm\s+f\/\d+(\.\d+)?$/i, '').replace(/\s+camera$/i, '');
+  return lens.charAt(0).toUpperCase() + lens.slice(1);
+}
+const fpsOf = f => (f.md && f.md.fps ? Math.round(f.md.fps) : 0);
+function resOf(f) {
+  if (f.k !== 'video' || !f.w) return '';
+  const short = Math.min(f.w, f.h), long = Math.max(f.w, f.h);
+  return long >= 3800 ? '4K' : short >= 1080 ? '1080p' : short >= 720 ? '720p' : 'SD';
+}
+const hasLocation = f => !!f.md && (f.md.lat != null || f.md.alat != null);
+const HAS = [['location', 'Has a location', hasLocation], ['nolocation', 'No location', f => !hasLocation(f)],
+  ['caption', 'Has a caption', f => !!f.no], ['notags', 'No tags', f => !userTagIds(f).length]];
+function userTagIds(f) { return f.t.filter(id => S.tags.has(id)); }
 function hay(f) {
   if (!f._h) {
     const month = f.d ? MONTHS[+f.d.slice(5, 7) - 1] : '';
-    f._h = [f.n, f.p, f.d, month && `${month} ${f.d.slice(0, 4)} ${month.slice(0, 3)}`, f.no, ...tagsOf(f).map(t => t.name)].join(' ').toLowerCase();
+    const fps = fpsOf(f);
+    f._h = [f.n, f.p, f.d, month && `${month} ${f.d.slice(0, 4)} ${month.slice(0, 3)}`, f.no, ...tagsOf(f).map(t => t.name),
+      cameraOf(f), lensOf(f), fps && `${fps}fps ${fps} fps`, resOf(f), f.md && f.md.color].filter(Boolean).join(' ').toLowerCase();
   }
   return f._h;
 }
@@ -268,6 +295,11 @@ function matchToken(f, t) {
     case 'in': return ym === t.v;
     case 'before': return !!ym && ym < t.v;
     case 'after': return !!ym && ym > t.v;
+    case 'camera': { const c = cameraOf(f); return c === t.v || c.startsWith(t.v + ' '); }
+    case 'lens': return lensOf(f) === t.v;
+    case 'fps': return fpsOf(f) === +t.v;
+    case 'res': return resOf(f) === t.v;
+    case 'has': return !!HAS.find(x => x[0] === t.v)?.[2](f);
   }
   return true;
 }
@@ -669,12 +701,20 @@ const FILTERS = [
   { k: 'in', icon: 'calendar', title: 'Taken in a month or year', hint: 'july 2026, 2025' },
   { k: 'before', icon: 'clock', title: 'Taken before', hint: 'month or year' },
   { k: 'after', icon: 'clock', title: 'Taken after', hint: 'month or year' },
+  { k: 'camera', icon: 'image', title: 'Camera', hint: 'iphone, sony, dji…', kind: 'Camera' },
+  { k: 'lens', icon: 'image', title: 'Lens', hint: 'lens name', kind: 'Lens' },
+  { k: 'fps', icon: 'film', title: 'Frame rate', hint: '24, 30, 60…', kind: 'Frame rate' },
+  { k: 'res', icon: 'film', title: 'Video resolution', hint: '4k, 1080p', kind: 'Resolution' },
+  { k: 'has', icon: 'map', title: 'Has or is missing', hint: 'location, caption, no tags', kind: 'Has' },
 ];
 const SP = { open: false, items: [], hi: -1 };
 const periodLabel = v => (v.length === 4 ? v : `${MONTHS[+v.slice(5, 7) - 1]} ${v.slice(0, 4)}`);
 function tokenLabel(t) {
   if (t.k === 'tag') return S.tags.get(t.v)?.name || '?';
   if (t.k === 'type') return t.v === 'photo' ? 'Photos' : 'Videos';
+  if (t.k === 'fps') return `${t.v} fps`;
+  if (t.k === 'has') return HAS.find(x => x[0] === t.v)?.[1] || t.v;
+  if (['camera', 'lens', 'res'].includes(t.k)) return t.v;
   return periodLabel(t.v);
 }
 function periods() {
@@ -696,10 +736,42 @@ function valuesFor(k, q) {
   q = q.trim().toLowerCase();
   const has = (...xs) => !q || xs.some(x => String(x).toLowerCase().includes(q));
   if (k === 'tag') return userTags().filter(t => has(t.name)).sort((a, b) => (b.n || 0) - (a.n || 0)).map(t => ({ tok: { k, v: t.id }, label: t.name, meta: (t.n || 0).toLocaleString(), dot: TAG_COLORS[t.id % TAG_COLORS.length] }));
+  if (['camera', 'lens', 'fps', 'res'].includes(k)) {
+    const of = { camera: cameraOf, lens: lensOf, fps: fpsOf, res: resOf }[k];
+    const counts = new Map();
+    for (const f of S.files) { if (f.x) continue; const v = of(f); if (v) counts.set(v, (counts.get(v) || 0) + 1); }
+    if (k === 'camera') { // names shared by several cameras get an entry too: "Sony", "Apple iPhone"
+      const groups = new Map();
+      for (const [v, n] of counts) {
+        const w = v.split(' ');
+        for (let i = 1; i < w.length; i++) {
+          const g = w.slice(0, i).join(' '), e = groups.get(g) || { models: [], n: 0 };
+          e.models.push(v); e.n += n; groups.set(g, e);
+        }
+      }
+      for (const [g, e] of groups) {
+        if (e.models.length < 2 || counts.has(g)) continue;
+        const longer = [...groups].some(([g2, e2]) => g2.startsWith(g + ' ') && e2.models.length === e.models.length);
+        if (!longer) counts.set(g, e.n);
+      }
+    }
+    return [...counts].map(([v, n]) => ({ tok: { k, v: String(v) }, label: k === 'fps' ? `${v} fps` : String(v), meta: n.toLocaleString(), n }))
+      .filter(i => !q || norm(i.label).includes(norm(q)) || i.label.toLowerCase().includes(q))
+      .sort((a, b) => (k === 'fps' ? +a.tok.v - +b.tok.v : b.n - a.n));
+  }
+  if (k === 'has') return HAS.filter(([v, l]) => has(v, l)).map(([v, l, fn]) => ({ tok: { k, v }, label: l, meta: S.files.filter(f => !f.x && fn(f)).length.toLocaleString() }));
   if (k === 'type') return [['photo', 'Photos'], ['video', 'Videos']].filter(([v, l]) => has(v, l)).map(([v, l]) => ({ tok: { k, v }, label: l, meta: S.files.filter(f => !f.x && f.k === v).length.toLocaleString() }));
   const words = q.split(/\s+/).filter(Boolean);
   return periods().filter(p => { const l = `${periodLabel(p.v)} ${p.v}`.toLowerCase(); return words.every(w => l.includes(w)); })
     .map(p => ({ tok: { k, v: p.v }, label: periodLabel(p.v), meta: p.n.toLocaleString(), sub: p.v.length === 7 }));
+}
+const norm = x => String(x).toLowerCase().replace(/[\s\-_.]+/g, '');
+// 3: the text is the value, 2: a word of the value starts with it, 1: it appears in the value
+function matchScore(label, q) {
+  const l = norm(label), n = norm(q);
+  if (l === n) return 3;
+  if (l.startsWith(n) || String(label).toLowerCase().split(/[\s\-]+/).some(w => w.startsWith(q))) return 2;
+  return l.includes(n) ? 1 : 0;
 }
 function suggestions() {
   const val = $('#search').value;
@@ -708,13 +780,23 @@ function suggestions() {
   if (f) return { head: f.title, items: valuesFor(f.k, m[2]).slice(0, 40), hi: 0 };
   const q = val.trim().toLowerCase();
   if (!q) return { head: 'Filters', items: FILTERS.map(x => ({ filter: x })), hi: -1 };
-  // plain text: offer filters whose key starts with it, plus matching tags and months
-  const items = [
-    ...FILTERS.filter(x => x.k.startsWith(q)).map(x => ({ filter: x })),
-    ...valuesFor('tag', q).slice(0, 4).map(i => ({ ...i, kind: 'Tag' })),
-    ...(q.length > 2 ? valuesFor('in', q).slice(0, 3).map(i => ({ ...i, kind: 'Taken in' })) : []),
-  ];
-  return { head: items.length ? 'Suggestions' : '', items, hi: -1 };
+  // Plain text: find filter values it looks like ("iphone" → camera, "60fps" → frame rate,
+  // "4k" → resolution) and put the best first, so Enter turns the text into that filter.
+  const values = [];
+  if (q.length >= 2) {
+    for (const k of ['camera', 'fps', 'res', 'lens', 'has', 'type']) {
+      const kind = FILTERS.find(x => x.k === k).kind || (k === 'type' ? 'Type' : k);
+      for (const i of valuesFor(k, q)) values.push({ ...i, kind, score: matchScore(i.label, q) + (k === 'lens' ? -1 : 0) });
+    }
+    for (const i of valuesFor('tag', q)) values.push({ ...i, kind: 'Tag', score: matchScore(i.label, q) });
+    if (q.length > 2) for (const i of valuesFor('in', q).slice(0, 3)) values.push({ ...i, kind: 'Taken in', score: matchScore(i.label, q) - 1 });
+  }
+  values.sort((a, b) => b.score - a.score || (b.n || 0) - (a.n || 0));
+  const items = [...FILTERS.filter(x => x.k.startsWith(q)).map(x => ({ filter: x })), ...values.slice(0, 8)];
+  // highlight the top value when the text clearly names it, so Enter picks it
+  const top = items.findIndex(i => !i.filter);
+  const strong = top >= 0 && items[top].score >= 2;
+  return { head: items.length ? 'Suggestions' : '', items, hi: strong ? top : -1 };
 }
 function renderSearchPop() {
   let pop = $('#searchPop');
@@ -764,7 +846,8 @@ function pickSuggestion(i) {
 }
 function addToken(tok) {
   // one type/in/before/after at a time; tags stack
-  S.tokens = S.tokens.filter(t => (tok.k === 'tag' ? !(t.k === 'tag' && t.v === tok.v) : t.k !== tok.k));
+  const stacks = tok.k === 'tag' || tok.k === 'has'; // tags and has: stack; the rest replace each other
+  S.tokens = S.tokens.filter(t => (stacks ? !(t.k === tok.k && t.v === tok.v) : t.k !== tok.k));
   S.tokens.push(tok);
   renderChips();
 }
