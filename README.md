@@ -59,6 +59,9 @@ Librarian describe IMG_0001.HEIC                      # print the date and detai
 Librarian import --library /Volumes/MyDrive/library --source ../ingest --dry-run
 Librarian import --library /Volumes/MyDrive/library --source ../ingest --tags 2026-china
 Librarian zones                                       # show camera files whose time zone would change; "zones apply" saves it
+Librarian autotag 100                                 # tag up to 100 untagged items with Claude (0 or nothing = all)
+Librarian tagcompare 10                               # try Opus and Haiku on 10 items and compare tags and cost (saves nothing)
+Librarian mcp --library /Volumes/MyDrive/library      # read-only MCP server for AI assistants (see below)
 ```
 
 Without `--library`, commands use the library the app opened last. Time zones are worked out per file (below); `--tz Asia/Shanghai` forces one zone instead.
@@ -98,6 +101,32 @@ Click the search field to see the filters. Pick one (or type it), then pick a va
 Plain text works too: typing `iphone`, `60fps` or `4k` suggests the matching filter, and Enter turns it into a chip.
 
 Plain text matches file names, folders, tags, captions and month names.
+
+### Auto-tagging with Claude
+
+**+ → Auto-Tag with Claude…** has Claude tag every untagged photo and video ("street", "food", "shanghai", "hotel"…). It needs an [Anthropic API key](https://platform.claude.com) in a `.env` file next to Librarian (`ANTHROPIC_API_KEY=…`) or in the environment. The `.env` file is ignored by git.
+
+- **What is sent:** each photo's grid thumbnail, plus its date, camera and place. For a video, one picture of up to six frames: Librarian checks a tiny frame every 5 seconds and keeps only the ones that look different, so a long static shot costs one frame and a busy clip gets its distinct scenes. Your files are never changed or uploaded.
+- **Cost:** about half a cent an item on Claude Opus 5.5, or a fiftieth of a cent on Claude Haiku 5.5 (pick in the sheet). Runs of more than 25 items use the half-price Batch API and usually finish within an hour. You can quit Librarian meanwhile; it picks up the results when it next opens the library.
+- **Tags Claude adds** show with a ✦ and a dashed outline. Click one to keep it as your own, or × to remove it. Tick **Tag new imports automatically** to tag each import as it lands.
+
+### MCP server (read-only)
+
+`Librarian mcp` lets AI assistants that speak the [Model Context Protocol](https://modelcontextprotocol.io) search and describe your library: summary, search by text, tag, camera, date or location, item details, tags and smart folders. It opens the database read-only, and it has no tools that change anything. Make changes in the app.
+
+Claude Desktop (`claude_desktop_config.json`):
+
+```json
+{ "mcpServers": { "librarian": {
+  "command": "/Volumes/MyDrive/Librarian/Librarian.app/Contents/MacOS/Librarian",
+  "args": ["mcp", "--library", "/Volumes/MyDrive/library"] } } }
+```
+
+Claude Code:
+
+```bash
+claude mcp add librarian -- /Volumes/MyDrive/Librarian/Librarian.app/Contents/MacOS/Librarian mcp --library /Volumes/MyDrive/library
+```
 
 ### Shortcuts
 

@@ -233,6 +233,7 @@ func (h *Host) Open(lib string) error {
 			log.Println("scan:", err)
 		}
 		go func() { na.FillDetails(); na.InferLocations() }()
+		go na.followTagBatches()
 		na.WarmThumbs()
 	}()
 	return nil

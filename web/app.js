@@ -523,6 +523,78 @@ function renderSmart() {
 }
 
 // ============ GPS tracks ============
+// ---- auto-tagging sheet ----
+const TAG_MODELS = [
+  { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', note: 'Most specific: landmarks, places, signs', per: 0.006 },
+  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', note: 'Much cheaper, more generic tags', per: 0.0002 },
+];
+async function openAutoTag() {
+  if (S.imp || S.smartEdit || S.trk) return;
+  S.ag = { st: await api('/api/autotag'), busy: false, error: '' };
+  $('#sheetShade').hidden = false;
+  $('#sheet').hidden = false;
+  renderAutoTag();
+}
+function closeAutoTag() {
+  S.ag = null;
+  $('#sheet').hidden = true; $('#sheet').replaceChildren();
+  $('#sheetShade').hidden = true;
+}
+function renderAutoTag() {
+  const A = S.ag;
+  if (!A) return;
+  const st = A.st, n = st.untagged;
+  const model = TAG_MODELS.find(m => m.id === st.model) || TAG_MODELS[0];
+  // small runs use the normal API (full price), big ones half-price batches
+  const cost = n * model.per * (n > 25 ? 0.5 : 1);
+  const money = c => c < 0.01 ? 'under 1¢' : c < 1 ? `about ${Math.max(1, Math.round(c * 100))}¢` : `about $${c.toFixed(c < 10 ? 2 : 0)}`;
+  const save = guarded(async body => { A.st = await api('/api/autotag', body); renderAutoTag(); });
+  const modelSel = h('select', { class: 'popup', 'aria-label': 'Model', disabled: A.busy },
+    TAG_MODELS.map(m => h('option', { value: m.id, text: m.name })));
+  modelSel.value = model.id;
+  modelSel.addEventListener('change', () => save({ model: modelSel.value }));
+  const auto = h('input', { type: 'checkbox', id: 'agAuto', checked: st.auto, disabled: A.busy });
+  auto.addEventListener('change', () => save({ auto: auto.checked }));
+
+  let summary;
+  if (!st.has_key) {
+    summary = h('div', { class: 'summary' }, h('div', { class: 'err', text: 'No Anthropic API key found.' }),
+      h('div', { class: 'lbl', text: 'Put ANTHROPIC_API_KEY=… in a .env file next to Librarian (or set it in the environment), then reopen this.' }));
+  } else {
+    summary = h('div', { class: 'summary' },
+      h('div', { class: 'nums' },
+        h('div', {}, h('div', { class: 'num', text: n.toLocaleString() }), h('div', { class: 'lbl', text: 'not tagged yet' })),
+        h('div', {}, h('div', { class: 'num', text: st.tagged.toLocaleString() }), h('div', { class: 'lbl', text: 'tagged by Claude' })),
+        h('div', {}, h('div', { class: 'num', text: st.pending.toLocaleString() }), h('div', { class: 'lbl', text: 'in progress' }))),
+      n ? h('div', { class: 'months', text: `${model.note}. Estimated cost: ${money(cost)}${n > 25 ? ' with half-price batches, usually done within an hour' : ''}.` }) : null,
+      A.error ? h('div', { class: 'err', text: A.error }) : null);
+  }
+  const running = S.jobs.autotag?.running || st.pending > 0;
+  const cancel = guarded(async () => {
+    A.busy = true; renderAutoTag();
+    try { A.st = await api('/api/autotag', { cancel: true }); } catch (e) { A.error = e.message; }
+    A.busy = false;
+    renderAutoTag();
+  });
+  const start = guarded(async () => {
+    A.busy = true; A.error = ''; renderAutoTag();
+    try { A.st = await api('/api/autotag', { start: true }); } catch (e) { A.error = e.message; }
+    A.busy = false;
+    if (!A.error) return closeAutoTag();
+    renderAutoTag();
+  });
+  $('#sheet').replaceChildren(
+    h('div', {}, h('h2', { text: 'Auto-Tag with Claude' }),
+      h('p', { text: 'Claude looks at each photo, and at one frame per scene of each video, and adds tags like “street”, “food” or “shanghai”. Tags it adds are marked with ✦: click one to keep it as your own, or × to remove it. Small previews, dates, cameras and locations are sent to Anthropic; your files aren’t changed.' })),
+    h('div', { class: 'form' },
+      h('label', { text: 'Model' }), h('div', {}, modelSel),
+      h('label', {}), h('label', { class: 'check', for: 'agAuto' }, auto, h('span', { text: 'Tag new imports automatically' }))),
+    summary,
+    h('div', { class: 'sheet-buttons' },
+      h('button', { class: 'btn', text: 'Close', onclick: closeAutoTag }),
+      running ? h('button', { class: 'btn', text: 'Stop Tagging', disabled: A.busy, onclick: cancel }) : null,
+      running ? null : h('button', { class: 'btn primary', text: n ? `Tag ${plural(n, 'Item')}` : 'Everything is tagged', disabled: A.busy || !n || !st.has_key || st.pending > 0, onclick: start })));
+}
 async function openTracks() {
   if (S.imp || S.smartEdit) return;
   S.trk = { list: await api('/api/tracks'), busy: false, note: '' };
@@ -597,6 +669,9 @@ function renderFoot() {
     kids.push(h('div', { class: 'row' }, h('span', { text: label }), j.total ? h('span', { text: `${j.done.toLocaleString()} of ${j.total.toLocaleString()}` }) : null));
     kids.push(h('div', { class: 'bar' }, h('div', { style: `width:${j.total ? Math.round((j.done / j.total) * 100) : 5}%` })));
   }
+  const at = S.jobs.autotag;
+  if (at && at.running) kids.push(h('div', { class: 'row' }, h('span', { text: 'Preparing for Claude' }), at.total ? h('span', { text: `${at.done.toLocaleString()} of ${at.total.toLocaleString()}` }) : null));
+  else if (S.tagging) kids.push(h('div', { class: 'row', title: 'Batches usually finish within an hour. You can quit Librarian meanwhile.' }, h('span', { text: `Claude is tagging ${plural(S.tagging, 'item')}` })));
   if (S.ffmpeg === false) kids.push(h('div', { class: 'warn', text: 'ffmpeg not found: no thumbnails or previews' }));
   if (S.free) kids.push(h('div', { text: `${fmtBytes(S.free)} free on this drive` }));
   foot.replaceChildren(...kids);
@@ -1170,9 +1245,10 @@ function renderInspector() {
   const chips = h('div', { class: 'chips' });
   for (const [tid, n] of [...counts].sort((a, b) => S.tags.get(a[0]).name.localeCompare(S.tags.get(b[0]).name))) {
     const t = S.tags.get(tid), partial = n < files.length;
-    const chip = h('span', { class: 'chip' + (partial ? ' partial' : ''), title: partial ? `On ${n} of ${files.length}. Click to add to all.` : t.name },
+    const auto = files.every(f => !f.t.includes(tid) || (f.at || []).includes(tid));
+    const chip = h('span', { class: 'chip' + (partial ? ' partial' : '') + (auto ? ' auto' : ''), title: partial ? `On ${n} of ${files.length}. Click to add to all.` : auto ? `${t.name} (added by Claude; click to keep it as your own)` : t.name },
       t.name, h('button', { 'aria-label': `Remove ${t.name}`, text: '×', onclick: e => { e.stopPropagation(); removeTag(ids, tid); } }));
-    if (partial) chip.addEventListener('click', () => addTags(ids, [t.name]));
+    if (partial || auto) chip.addEventListener('click', () => addTags(ids, [t.name]));
     chips.append(chip);
   }
   const tagInput = h('input', { id: 'tagInput', class: 'tag-input', list: 'tagList', autocomplete: 'off', spellcheck: 'false', placeholder: 'Add tag…' });
@@ -1898,10 +1974,11 @@ async function pollStatus() {
     if (!S.config.library || welcomeOpen() && !W.libs.current) { await sleep(1500); continue; }
     try {
       const st = await api('/api/status');
-      const wasScanning = S.jobs.scan?.running;
-      S.jobs = st.jobs; S.free = st.free; S.ffmpeg = st.ffmpeg;
+      const wasScanning = S.jobs.scan?.running, wasPreparing = S.jobs.autotag?.running, wasTagging = S.tagging || 0;
+      S.jobs = st.jobs; S.free = st.free; S.ffmpeg = st.ffmpeg; S.tagging = st.tagging || 0;
       renderFoot();
-      if (wasScanning && !st.jobs.scan?.running) await load();
+      // new auto tags arrive when a batch ends or a small run finishes
+      if ((wasScanning && !st.jobs.scan?.running) || S.tagging < wasTagging || (wasPreparing && !st.jobs.autotag?.running)) await load();
     } catch {
       $('#sideFoot').replaceChildren(h('div', { class: 'warn', text: 'Lost connection to Librarian.' }));
     }
@@ -1948,6 +2025,7 @@ function onKey(e) {
   }
   if (!NATIVE && mod && e.key.toLowerCase() === 'o') { e.preventDefault(); return COMMANDS.libraries(); }
   if (S.imp) { if (e.key === 'Escape' && !typing) { e.preventDefault(); closeImport(); } return; }
+  if (S.ag) { if (e.key === 'Escape') { e.preventDefault(); closeAutoTag(); } return; }
   if (S.smartEdit) { if (e.key === 'Escape') { e.preventDefault(); closeSmart(); } return; }
   if (S.lb !== null) {
     if (typing) return;
@@ -1992,9 +2070,10 @@ function wire() {
   $('#btnAdd').innerHTML = icon('plus', 19, 1.7);
   $('#btnAdd').addEventListener('click', async e => {
     const r = e.currentTarget.getBoundingClientRect();
-    const id = await popupMenu([{ id: 'media', label: 'Import Photos & Videos…' }, { id: 'tracks', label: 'GPS Tracks…' }], r.left, r.bottom + 4);
+    const id = await popupMenu([{ id: 'media', label: 'Import Photos & Videos…' }, { id: 'tracks', label: 'GPS Tracks…' }, { sep: true }, { id: 'autotag', label: 'Auto-Tag with Claude…' }], r.left, r.bottom + 4);
     if (id === 'media') openImport();
     else if (id === 'tracks') openTracks();
+    else if (id === 'autotag') openAutoTag();
   });
   $('#btnView').innerHTML = icon('sort');
   $('#btnView').title = 'Sort';

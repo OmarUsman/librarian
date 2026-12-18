@@ -62,6 +62,8 @@ var migrations = []string{
 	`ALTER TABLE files ADD COLUMN changed INTEGER NOT NULL DEFAULT 0`,  // unix time its tags, caption or trash state last changed by hand
 	`ALTER TABLE files ADD COLUMN meta TEXT NOT NULL DEFAULT ''`,       // JSON camera/location details; '' means not read yet
 	`UPDATE files SET meta='' WHERE meta LIKE '{"make":"Sony","fps"%'`, // re-read Sony clips read before the model was found
+	`ALTER TABLE files ADD COLUMN tagged INTEGER NOT NULL DEFAULT 0`,   // unix time Claude tagged it; negative: Claude declined
+	`ALTER TABLE file_tags ADD COLUMN auto INTEGER NOT NULL DEFAULT 0`, // 1: added by auto-tagging, not by hand
 }
 
 type DB struct{ db *sql.DB }
@@ -101,7 +103,7 @@ func OpenDB(path string) (*DB, error) {
 	// One connection: SQLite has a single writer, and this keeps
 	// statements strictly ordered. Never run a query while iterating rows.
 	d.SetMaxOpenConns(1)
-	if _, err := d.Exec(schema + tracksSchema); err != nil {
+	if _, err := d.Exec(schema + tracksSchema + autotagSchema + settingsSchema); err != nil {
 		d.Close()
 		return nil, err
 	}
@@ -308,6 +310,7 @@ type FileJSON struct {
 	Change int64           `json:"c"` // when it was last changed by hand (not by an import), 0 if never
 	Meta   json.RawMessage `json:"md,omitempty"`
 	Tags   []int64         `json:"t"`
+	Auto   []int64         `json:"at,omitempty"` // which of Tags auto-tagging added
 }
 
 func (d *DB) ListFiles() ([]*FileJSON, error) {
@@ -333,18 +336,21 @@ func (d *DB) ListFiles() ([]*FileJSON, error) {
 		byID[f.ID] = f
 	}
 	rows.Close()
-	trows, err := d.db.Query(`SELECT file_id, tag_id FROM file_tags`)
+	trows, err := d.db.Query(`SELECT file_id, tag_id, auto FROM file_tags`)
 	if err != nil {
 		return nil, err
 	}
 	defer trows.Close()
 	for trows.Next() {
-		var fid, tid int64
-		if err := trows.Scan(&fid, &tid); err != nil {
+		var fid, tid, auto int64
+		if err := trows.Scan(&fid, &tid, &auto); err != nil {
 			return nil, err
 		}
 		if f := byID[fid]; f != nil {
 			f.Tags = append(f.Tags, tid)
+			if auto == 1 {
+				f.Auto = append(f.Auto, tid)
+			}
 		}
 	}
 	return out, trows.Err()
@@ -413,7 +419,8 @@ func (d *DB) ApplyTags(ids []int64, add []string, remove []int64) error {
 			return err
 		}
 		for _, id := range ids {
-			if _, err := tx.Exec(`INSERT OR IGNORE INTO file_tags(file_id, tag_id) VALUES(?, ?)`, id, tid); err != nil {
+			// adding a tag by hand also keeps an auto tag as the user's own
+			if _, err := tx.Exec(`INSERT INTO file_tags(file_id, tag_id) VALUES(?, ?) ON CONFLICT(file_id, tag_id) DO UPDATE SET auto = 0`, id, tid); err != nil {
 				return err
 			}
 		}
@@ -599,5 +606,85 @@ func (d *DB) FilesWithoutMeta() ([]*FileRow, error) {
 
 func (d *DB) SetMeta(id int64, meta string) error {
 	_, err := d.db.Exec(`UPDATE files SET meta=? WHERE id=?`, meta, id)
+	return err
+}
+
+// --- settings and small helpers ---------------------------------------------
+
+const settingsSchema = `
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`
+
+func (d *DB) Setting(key string) string {
+	var v string
+	_ = d.db.QueryRow(`SELECT value FROM settings WHERE key = ?`, key).Scan(&v)
+	return v
+}
+
+func (d *DB) SetSetting(key, value string) error {
+	_, err := d.db.Exec(`INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, key, value)
+	return err
+}
+
+func (d *DB) ids(q string, args ...any) ([]int64, error) {
+	rows, err := d.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+func (d *DB) strings(q string, args ...any) ([]string, error) {
+	rows, err := d.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// topTags lists the most used tag names, for keeping auto tags consistent.
+func (d *DB) topTags(n int) []string {
+	out, _ := d.strings(`SELECT t.name FROM tags t JOIN file_tags ft ON ft.tag_id = t.id GROUP BY t.id ORDER BY COUNT(*) DESC, t.name LIMIT ?`, n)
+	return out
+}
+
+// addAutoTags adds tags Claude suggested; a tag the file already has stays as it is.
+func (d *DB) addAutoTags(id int64, names []string) error {
+	tx, err := d.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, name := range names {
+		tid, err := ensureTag(tx, name, "tag")
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO file_tags(file_id, tag_id, auto) VALUES(?, ?, 1)`, id, tid); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (d *DB) markTagged(id, when int64) error {
+	_, err := d.db.Exec(`UPDATE files SET tagged = ? WHERE id = ?`, when, id)
 	return err
 }

@@ -41,6 +41,8 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /api/smart/delete", a.hSmartDelete)
 	mux.HandleFunc("POST /api/files/update", a.hUpdateFiles)
 	mux.HandleFunc("GET /api/tracks", a.hTracks)
+	mux.HandleFunc("GET /api/autotag", a.hTagStatus)
+	mux.HandleFunc("POST /api/autotag", a.hAutoTag)
 	mux.HandleFunc("POST /api/tracks", a.hAddTracks)
 	mux.HandleFunc("POST /api/tracks/delete", a.hDeleteTrack)
 	mux.HandleFunc("POST /api/opened", func(w http.ResponseWriter, r *http.Request) {
@@ -143,7 +145,9 @@ func (a *App) hTags(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) hStatus(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{"jobs": a.Jobs.Snapshot(), "ffmpeg": a.Media.Available(), "free": diskFree(a.Library)})
+	var tagging int
+	_ = a.DB.db.QueryRow(`SELECT COALESCE(SUM(files),0) FROM tag_batches`).Scan(&tagging)
+	writeJSON(w, map[string]any{"jobs": a.Jobs.Snapshot(), "ffmpeg": a.Media.Available(), "free": diskFree(a.Library), "tagging": tagging})
 }
 
 func (a *App) hApplyTags(w http.ResponseWriter, r *http.Request) {
@@ -336,6 +340,11 @@ func (a *App) hImport(w http.ResponseWriter, r *http.Request) {
 				a.onSource(opts.Source)
 			}
 			go a.InferLocations()
+			if a.DB.Setting("autotag") == "1" && apiKey(a.AppDir) != "" {
+				if _, err := a.StartAutoTag(0); err != nil && !errors.Is(err, errBusy) {
+					log.Println("auto-tag:", err)
+				}
+			}
 			a.WarmThumbs()
 		}
 	}()
@@ -468,4 +477,58 @@ func (a *App) touchChanged(ids []int64) {
 	if err := a.DB.Touch(ids, "changed"); err != nil {
 		log.Printf("recents: %v", err)
 	}
+}
+
+func (a *App) hTagStatus(w http.ResponseWriter, r *http.Request) { writeJSON(w, a.TagStatus()) }
+
+// POST /api/autotag {start: true, limit} starts tagging; {auto: bool} sets "tag new imports".
+func (a *App) hAutoTag(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Start  bool    `json:"start"`
+		Limit  int     `json:"limit"`
+		Auto   *bool   `json:"auto"`
+		Model  *string `json:"model"`
+		Cancel bool    `json:"cancel"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		httpErr(w, err, 400)
+		return
+	}
+	if req.Auto != nil {
+		v := "0"
+		if *req.Auto {
+			v = "1"
+		}
+		if err := a.DB.SetSetting("autotag", v); err != nil {
+			httpErr(w, err, 500)
+			return
+		}
+	}
+	if req.Cancel {
+		if err := a.CancelAutoTag(); err != nil {
+			httpErr(w, err, 500)
+			return
+		}
+	}
+	if req.Model != nil {
+		if _, ok := tagPrices[*req.Model]; !ok {
+			httpErr(w, errors.New("unknown model"), 400)
+			return
+		}
+		if err := a.DB.SetSetting("tagmodel", *req.Model); err != nil {
+			httpErr(w, err, 500)
+			return
+		}
+	}
+	if req.Start {
+		if _, err := a.StartAutoTag(req.Limit); err != nil {
+			code := 409
+			if errors.Is(err, errNoKey) {
+				code = 400
+			}
+			httpErr(w, err, code)
+			return
+		}
+	}
+	writeJSON(w, a.TagStatus())
 }

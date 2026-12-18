@@ -499,3 +499,6 @@ button.path:hover:not(:disabled) { background: rgba(255, 255, 255, 0.09); }
 .tz-auto { align-self: start; }
 .form > label:has(+ .tz-auto) { align-self: start; }
 .tz-auto .hint { margin-top: 2px; }
+.chip.auto { background: transparent; border: 1px dashed rgba(255, 255, 255, 0.22); }
+.chip.auto::before { content: "✦"; color: var(--accent); margin-right: 4px; font-size: 10px; }
+.form label.check { display: flex; align-items: center; gap: 7px; text-align: left; color: var(--text); }

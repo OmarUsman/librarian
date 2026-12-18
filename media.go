@@ -516,3 +516,134 @@ func (m *Media) transcode(src, out string, duration float64) error {
 	}
 	return os.Rename(tmp, out)
 }
+
+// EnsureSheet makes one picture of up to six frames from a video (320 px on
+// the long side, three per row), used to describe the clip without sending every
+// frame. Frames are taken where the picture changes (see sheetTimes), so a long
+// static shot costs one or two frames and a busy clip gets its distinct scenes.
+func (m *Media) EnsureSheet(parent context.Context, src string, f *FileRow) (string, error) {
+	out := m.previewPath(f, ".sheet.jpg")
+	if fileExists(out) {
+		return out, nil
+	}
+	if !m.Available() {
+		return "", errNoFFmpeg
+	}
+	err := m.once("s:"+out, func() error {
+		if fileExists(out) {
+			return nil
+		}
+		m.sem <- struct{}{}
+		defer func() { <-m.sem }()
+		dir, err := os.MkdirTemp(m.prvDir, ".sheet-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		ctx, cancel := context.WithTimeout(parent, 3*time.Minute)
+		defer cancel()
+		// cells keep the video's shape (320 px on the long side), so no tokens go on padding
+		cw, ch := 320, 180
+		if f.Width > 0 && f.Height > 0 {
+			if f.Width >= f.Height {
+				ch = int(math.Round(320*float64(f.Height)/float64(f.Width)/2)) * 2
+			} else {
+				cw, ch = int(math.Round(320*float64(f.Width)/float64(f.Height)/2))*2, 320
+			}
+		}
+		box := fmt.Sprintf("scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2", cw, ch, cw, ch)
+		got := 0
+		for _, t := range m.sheetTimes(ctx, src, f.Duration) {
+			frame := filepath.Join(dir, fmt.Sprintf("f%d.jpg", got))
+			if m.run(ctx, "-v", "error", "-y", "-ss", fmt.Sprintf("%.2f", t), "-i", src, "-map", "0:v:0", "-frames:v", "1", "-vf", box, "-q:v", "4", frame) == nil && fileExists(frame) {
+				got++
+			}
+		}
+		if ctx.Err() != nil {
+			return ctx.Err() // stopped: keep no half-made sheet
+		}
+		if got == 0 {
+			return errors.New("no frames could be read")
+		}
+		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
+			return err
+		}
+		tmp := out + ".tmp.jpg"
+		if err := m.run(ctx, "-v", "error", "-y", "-framerate", "1", "-i", filepath.Join(dir, "f%d.jpg"), "-vf", fmt.Sprintf("tile=%dx%d:color=black", sheetCols(got), (got+sheetCols(got)-1)/sheetCols(got)), "-frames:v", "1", "-q:v", "4", tmp); err != nil {
+			os.Remove(tmp)
+			return err
+		}
+		return os.Rename(tmp, out)
+	})
+	return out, err
+}
+
+// sheetTimes picks up to six moments to show from a video. It grabs a tiny
+// grey frame every 5 seconds (at most 40, spread evenly on long clips), keeps
+// those that look noticeably different from the last kept one, and if more
+// than six remain, spreads the choice over the clip. A static shot gives one
+// or two frames; a busy clip its distinct scenes.
+func (m *Media) sheetTimes(ctx context.Context, src string, dur float64) []float64 {
+	if dur < 4 {
+		return []float64{dur / 2}
+	}
+	step := math.Max(5, dur/40)
+	type sample struct {
+		t   float64
+		pix []byte
+	}
+	var samples []sample
+	for t := math.Min(1, dur/2); t < dur && ctx.Err() == nil; t += step {
+		cmd := exec.CommandContext(ctx, m.ffmpeg, "-v", "error", "-ss", fmt.Sprintf("%.2f", t), "-i", src, "-map", "0:v:0",
+			"-frames:v", "1", "-vf", "scale=32:18,format=gray", "-f", "rawvideo", "-")
+		hideWindow(cmd)
+		pix, err := cmd.Output()
+		if err == nil && len(pix) == 32*18 {
+			samples = append(samples, sample{t, pix})
+		}
+	}
+	if len(samples) == 0 {
+		return []float64{dur / 2}
+	}
+	// mean absolute difference per pixel, 0-255; ~12 is a clear change of view
+	diff := func(a, b []byte) float64 {
+		n := 0
+		for i := range a {
+			d := int(a[i]) - int(b[i])
+			if d < 0 {
+				d = -d
+			}
+			n += d
+		}
+		return float64(n) / float64(len(a))
+	}
+	kept := []sample{samples[0]}
+	for _, s := range samples[1:] {
+		if diff(s.pix, kept[len(kept)-1].pix) >= 12 {
+			kept = append(kept, s)
+		}
+	}
+	out := make([]float64, 0, 6)
+	if len(kept) <= 6 {
+		for _, s := range kept {
+			out = append(out, s.t)
+		}
+		return out
+	}
+	for i := 0; i < 6; i++ {
+		out = append(out, kept[i*(len(kept)-1)/5].t)
+	}
+	return out
+}
+
+// sheetCols lays out n frames with as little empty space as possible.
+func sheetCols(n int) int {
+	switch {
+	case n <= 3:
+		return n
+	case n == 4:
+		return 2
+	default:
+		return 3
+	}
+}

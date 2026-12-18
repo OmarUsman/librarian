@@ -56,6 +56,12 @@ type App struct {
 	stop     atomic.Bool  // set when the library is closing: background work stops early
 	onSource func(string) // called with the folder after an import
 	locMu    sync.Mutex   // one InferLocations at a time
+
+	tagMu        sync.Mutex  // guards tagFollowing
+	tagFollowing bool        // a followTagBatches loop is running
+	tagStop      atomic.Bool // the user cancelled auto-tagging
+	tagCtx       context.Context
+	tagCancel    context.CancelFunc
 }
 
 var pauseOnExit bool
@@ -108,6 +114,13 @@ func main() {
 	if lib == "" {
 		fail(errors.New("no library: pass --library <folder>, or open one in the app first"))
 	}
+	if cmd == "mcp" { // read-only MCP server on stdin/stdout: nothing else may print to stdout
+		log.SetOutput(os.Stderr)
+		if err := runMCP(lib); err != nil {
+			fail(err)
+		}
+		return
+	}
 	app, err := openLibrary(lib, appDir)
 	if err != nil {
 		fail(err)
@@ -128,6 +141,84 @@ func main() {
 			fmt.Printf("added %s: %d points, %s – %s\n", t.Name, t.Points, time.Unix(t.Start, 0).Format(time.DateTime), time.Unix(t.End, 0).Format(time.DateTime))
 		}
 		fmt.Println("located from tracks:", app.InferLocations())
+	case "autotag": // tag untagged items with Claude and wait for the results: Librarian autotag [max]
+		limit := 0
+		if fl.NArg() > 0 {
+			fmt.Sscan(fl.Arg(0), &limit)
+		}
+		n, err := app.StartAutoTag(limit)
+		if err != nil {
+			fail(err)
+		}
+		fmt.Printf("sending %d items to %s...\n", n, tagModel)
+		for {
+			time.Sleep(5 * time.Second)
+			if j := app.Jobs.Snapshot()["autotag"]; j.Running {
+				continue
+			}
+			st := app.TagStatus()
+			if st.Pending == 0 {
+				fmt.Printf("done: %d tagged, %d left untagged\n", st.Tagged, st.Untaged)
+				return
+			}
+			fmt.Printf("waiting for Claude: %d items in %d batches\n", st.Pending, st.Batches)
+			time.Sleep(25 * time.Second)
+		}
+	case "tagcompare": // tag the same sample with Opus and Haiku, save nothing: Librarian tagcompare [n]
+		n := 10
+		if fl.NArg() > 0 {
+			fmt.Sscan(fl.Arg(0), &n)
+		}
+		client, err := app.claude()
+		if err != nil {
+			fail(err)
+		}
+		// half photos, half videos, spread across the whole library
+		var ids []int64
+		for _, kind := range []string{"photo", "video"} {
+			all, _ := app.DB.ids(`SELECT id FROM files WHERE kind = ? AND trashed = 0 AND missing = 0 ORDER BY taken`, kind)
+			k := n / 2
+			if kind == "video" {
+				k = n - n/2
+			}
+			for i := 0; i < k && len(all) > 0; i++ {
+				ids = append(ids, all[i*len(all)/k])
+			}
+		}
+		var total int
+		_ = app.DB.db.QueryRow(`SELECT COUNT(*) FROM files WHERE trashed = 0 AND missing = 0 AND kind IN ('photo','video')`).Scan(&total)
+		results := map[string][]TagResult{}
+		for _, model := range []string{"claude-opus-5-5", "claude-haiku-5-5"} {
+			start := time.Now()
+			res, _ := app.tagDirect(client, model, ids, false)
+			results[model] = res
+			var in, out int64
+			for _, r := range res {
+				in, out = in+r.In, out+r.Out
+			}
+			per := TagCost(model, in, out) / float64(len(ids))
+			fmt.Printf("%s: %d items in %s, %d in / %d out tokens, $%.4f per item; whole library (%d) ~ $%.2f normal, ~ $%.2f batch\n",
+				model, len(ids), time.Since(start).Round(time.Second), in, out, per, total, per*float64(total), per*float64(total)/2)
+		}
+		for i := range ids {
+			o, h := results["claude-opus-5-5"][i], results["claude-haiku-5-5"][i]
+			fmt.Printf("\n%s\n  opus:  %s%v\n  haiku: %s%v\n", o.Name, strings.Join(o.Tags, ", "), errText(o.Err), strings.Join(h.Tags, ", "), errText(h.Err))
+		}
+		return
+	case "sheet": // show which frames auto-tagging would send for videos: Librarian sheet a.mp4 ...
+		for _, p := range fl.Args() {
+			id, ok := app.DB.FileIDByPath(toRel(app.Library, p))
+			if !ok {
+				fmt.Println(p, "is not in the library")
+				continue
+			}
+			f, _ := app.DB.GetFile(id)
+			start := time.Now()
+			ts := app.Media.sheetTimes(context.Background(), app.abs(f.Path), f.Duration)
+			out, err := app.Media.EnsureSheet(context.Background(), app.abs(f.Path), f)
+			fmt.Printf("%s (%.0fs): %d frames at %.1f in %s -> %s %v\n", f.Name, f.Duration, len(ts), ts, time.Since(start).Round(100*time.Millisecond), out, errText(err))
+		}
+		return
 	case "zones": // re-zone camera videos timed in UTC: Librarian zones [apply]
 		apply := fl.NArg() > 0 && fl.Arg(fl.NArg()-1) == "apply"
 		ch, err := app.FixZones(!apply)
@@ -401,4 +492,11 @@ func printImport(r *ImportResult) {
 	for _, e := range r.Errors {
 		fmt.Println("  error:", e)
 	}
+}
+
+func errText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return " [error: " + err.Error() + "]"
 }
