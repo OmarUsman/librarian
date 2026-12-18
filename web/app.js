@@ -577,7 +577,7 @@ function tile(f) {
 function renderScrubber() {
   const sc = $('#scrubber');
   const keys = S.groups.filter(k => k !== 'undated');
-  const max = Math.max(1, Math.floor((sc.clientHeight || 600) / 21));
+  const max = Math.max(1, Math.floor((($('#gridWrap').clientHeight || 640) - 56) / 21));
   const step = Math.max(1, Math.ceil((keys.length + 2) / max));
   const kids = [];
   let year = keys[0] && keys[0].slice(0, 4);
@@ -595,6 +595,13 @@ function renderScrubber() {
 function jumpTo(k) {
   const sec = $(`#grid .month[data-month="${k}"]`);
   if (sec) $('#grid').scrollTop = sec.offsetTop;
+}
+let scrubTimer = 0;
+function peekScrubber() {
+  const wrap = $('#gridWrap');
+  wrap.classList.add('scrub');
+  clearTimeout(scrubTimer);
+  scrubTimer = setTimeout(() => { if (!$('#scrubber').matches(':hover')) wrap.classList.remove('scrub'); }, 1200);
 }
 function syncScrubber() {
   const grid = $('#grid');
@@ -1377,8 +1384,13 @@ function wire() {
   grid.addEventListener('dblclick', e => { const t = e.target.closest('.tile'); if (t) openViewer(+t.dataset.id); });
   grid.addEventListener('contextmenu', e => { const t = e.target.closest('.tile'); if (t) itemMenu(e, +t.dataset.id); });
   let raf = 0;
-  grid.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; syncScrubber(); }); });
-  new ResizeObserver(() => renderScrubber()).observe($('#scrubber'));
+  grid.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; syncScrubber(); }); peekScrubber(); });
+  // The month scrubber stays hidden until you scroll or move the pointer to the grid's right edge.
+  const wrap = $('#gridWrap');
+  wrap.addEventListener('mousemove', e => { if (e.clientX > wrap.getBoundingClientRect().right - 64) peekScrubber(); });
+  $('#scrubber').addEventListener('mouseenter', () => { clearTimeout(scrubTimer); wrap.classList.add('scrub'); });
+  $('#scrubber').addEventListener('mouseleave', () => peekScrubber());
+  new ResizeObserver(() => renderScrubber()).observe($('#gridWrap'));
 
   document.addEventListener('keydown', onKey);
   // No browser context menu outside text fields.

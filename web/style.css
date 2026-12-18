@@ -141,7 +141,7 @@ input[type=range] { accent-color: var(--accent); }
 
 /* ---- grid ---- */
 #gridWrap { flex: 1; min-height: 0; position: relative; }
-#grid { position: absolute; inset: 0; overflow-y: auto; padding: 0 36px 40px 20px; outline: none; }
+#grid { position: absolute; inset: 0; overflow-y: auto; padding: 0 20px 40px; outline: none; }
 .month { content-visibility: auto; contain-intrinsic-size: auto 700px; }
 .month-head { display: flex; align-items: baseline; gap: 10px; padding: 20px 0 10px; }
 .month-head h2 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.3px; }
@@ -165,9 +165,16 @@ input[type=range] { accent-color: var(--accent); }
 .empty { color: var(--sub); text-align: center; padding: 120px 20px; }
 .empty h3 { color: var(--text); font-size: 17px; margin: 0 0 6px; }
 #scrubber {
-  position: absolute; right: 6px; top: 16px; bottom: 16px; width: 30px;
+  position: absolute; right: 10px; top: 16px; max-height: calc(100% - 32px); z-index: 5;
   display: flex; flex-direction: column; align-items: flex-end; gap: 9px; overflow: hidden;
+  padding: 10px 10px; border-radius: 10px;
+  background: rgba(36, 36, 38, 0.86); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  box-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 8px 24px rgba(0, 0, 0, 0.35);
+  opacity: 0; transform: translateX(6px); pointer-events: none; transition: opacity 0.2s, transform 0.2s;
 }
+#scrubber:empty { display: none; }
+#gridWrap.scrub #scrubber { opacity: 1; transform: none; pointer-events: auto; }
+@media (prefers-reduced-motion: reduce) { #scrubber { transition: none; transform: none; } }
 #scrubber button { border: 0; background: none; padding: 0; color: var(--sub); font-size: 10px; font-weight: 600; letter-spacing: 0.2px; }
 #scrubber button:hover { color: var(--text); }
 #scrubber button.on { color: var(--accent); }
