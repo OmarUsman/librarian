@@ -15,3 +15,7 @@ desktop.ini
 *.db
 *.db-journal
 /librarian
+
+# Local secrets and settings
+.env
+.env.*
