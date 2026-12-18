@@ -66,6 +66,8 @@ function fmtShort(f) {
 const ICONS = {
   // from Lucide (ISC license): chevrons-up-down
   updown: 'M7 15l5 5 5-5M7 9l5-5 5 5',
+  // Lucide image
+  image: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 7a2 2 0 1 0 0 4 2 2 0 1 0 0-4zM21 15l-3.1-3.1a2 2 0 0 0-2.8 0L6 21',
   all: 'M4 13l2.5-7h11l2.5 7v6H4zM4 13h5l1 2h4l1-2h5',
   star: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z',
   clock: 'M12 7v5l3 2M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18',
@@ -493,6 +495,10 @@ function renderToolbar() {
   $('#btnBack').disabled = S.hpos === 0;
   $('#btnFwd').disabled = S.hpos >= S.hist.length - 1;
   document.title = viewTitle();
+  const bytes = list.reduce((n, f) => n + (f ? f.s : 0), 0);
+  $('#statusText').textContent = S.view.type === 'tags' ? plural(S.tags.size, 'tag')
+    : S.sel.size ? `${S.sel.size.toLocaleString()} of ${plural(list.length, 'item')} selected`
+    : list.length ? `${plural(list.length, 'item')}, ${fmtBytes(bytes)}` : '';
 }
 
 // ============ grid ============
@@ -1277,6 +1283,9 @@ function setZoom(px) {
   S.tile = Math.max(90, Math.min(320, px));
   localStorage.setItem('tile2', S.tile);
   document.documentElement.style.setProperty('--tile', `${S.tile}px`);
+  const z = $('#zoom');
+  z.value = S.tile;
+  z.style.setProperty('--fill', `${((S.tile - 90) / (320 - 90)) * 100}%`);
 }
 const COMMANDS = {
   import: () => { if (!welcomeOpen()) openImport(); },
@@ -1343,20 +1352,17 @@ function wire() {
   $('#btnInspector').addEventListener('click', () => toggleInspector());
   $('#btnAdd').innerHTML = icon('plus', 19, 1.7);
   $('#btnAdd').addEventListener('click', () => openImport());
-  $('#btnSwap').innerHTML = icon('swap', 19, 1.7);
-  $('#btnSwap').addEventListener('click', () => openSwitcher());
-  $('#btnView').innerHTML = icon('sliders', 18, 1.8);
+  $('#btnView').innerHTML = icon('sort');
+  $('#btnView').title = 'Sort';
+  $('#zoomSmall').innerHTML = icon('image', 12, 2);
+  $('#zoomLarge').innerHTML = icon('image', 17, 1.7);
+  $('#zoom').addEventListener('input', e => setZoom(+e.target.value));
   $('#btnView').addEventListener('click', guarded(async () => {
     const r = $('#btnView').getBoundingClientRect();
-    const sizes = [['small', 'Small', 100], ['medium', 'Medium', 150], ['large', 'Large', 220], ['huge', 'Extra Large', 300]];
-    const cur = sizes.reduce((a, b) => (Math.abs(b[2] - S.tile) < Math.abs(a[2] - S.tile) ? b : a))[0];
     const id = await popupMenu([
       { id: 'new', label: 'Newest First', checked: !S.asc }, { id: 'old', label: 'Oldest First', checked: S.asc },
-      { sep: true },
-      ...sizes.map(([k, label]) => ({ id: 'size:' + k, label, checked: cur === k })),
-    ], r.right - 200, r.bottom + 4);
+    ], r.right - 160, r.bottom + 4);
     if (!id) return;
-    if (id.startsWith('size:')) return setZoom(sizes.find(x => x[0] === id.slice(5))[2]);
     S.asc = id === 'old';
     localStorage.setItem('asc', S.asc ? '1' : '0');
     renderGrid(false);

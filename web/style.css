@@ -135,8 +135,6 @@ input[type=range] { accent-color: var(--accent); }
 .tb-title b { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tb-title span { font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tb-space { flex: 1; min-width: 8px; align-self: stretch; }
-#zoom { width: 72px; flex: none; }
-@container (max-width: 960px) { #zoom { display: none; } }
 @container (max-width: 760px) { .search { width: 130px; } .seg button { padding: 3px 9px; } }
 
 /* ---- grid ---- */
@@ -392,3 +390,14 @@ input[type=range] { accent-color: var(--accent); }
 .sw-act { display: flex; align-items: center; gap: 12px; width: 100%; height: 36px; padding: 0 10px; border: 0; background: none; color: var(--text); border-radius: 8px; text-align: left; }
 .sw-act span { color: var(--sub); display: flex; }
 .sw-act:hover { background: var(--ctl); }
+
+/* ---- status bar with the thumbnail size slider ---- */
+#statusBar { height: 30px; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 14px 0 20px; border-top: 1px solid var(--line); color: var(--sub); font-size: 11px; font-variant-numeric: tabular-nums; }
+#statusText { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#statusBar .zoom { display: flex; align-items: center; gap: 7px; }
+#statusBar .zoom span { display: flex; color: var(--sub); }
+#zoom { -webkit-appearance: none; appearance: none; width: 96px; height: 16px; background: transparent; margin: 0; }
+#zoom::-webkit-slider-runnable-track { height: 3px; border-radius: 2px; background: linear-gradient(to right, var(--sub) var(--fill, 50%), rgba(255, 255, 255, 0.14) var(--fill, 50%)); }
+#zoom::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; margin-top: -4.5px; border-radius: 50%; background: #e8e8ea; box-shadow: 0 0.5px 2px rgba(0, 0, 0, 0.5); }
+#zoom:focus-visible { outline: none; }
+#zoom:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 50%, transparent); }

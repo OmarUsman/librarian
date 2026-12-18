@@ -11,7 +11,6 @@
   <aside id="sidebar" aria-label="Sidebar">
     <div class="side-top" data-drag>
       <button class="icon-btn" id="btnAdd" aria-label="Import" title="Import photos and videos (⇧⌘I)"></button>
-      <button class="icon-btn" id="btnSwap" aria-label="Switch library" title="Switch library (⌘O)"></button>
       <button class="icon-btn" id="btnSidebar" aria-label="Hide sidebar" title="Hide sidebar (⌃⌘S)"></button>
     </div>
     <nav id="nav" aria-label="Library"></nav>
@@ -35,6 +34,14 @@
       <div id="grid" tabindex="0"></div>
       <div id="scrubber" aria-label="Jump to month"></div>
     </div>
+    <footer id="statusBar">
+      <span id="statusText"></span>
+      <div class="zoom">
+        <span id="zoomSmall" aria-hidden="true"></span>
+        <input type="range" id="zoom" min="90" max="320" step="10" aria-label="Thumbnail size" title="Thumbnail size (⌘+ / ⌘−)">
+        <span id="zoomLarge" aria-hidden="true"></span>
+      </div>
+    </footer>
   </main>
 
   <aside id="inspector" aria-label="Info"></aside>
