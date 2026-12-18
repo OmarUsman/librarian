@@ -66,6 +66,11 @@ function fmtShort(f) {
 const ICONS = {
   // from Lucide (ISC license): chevrons-up-down
   updown: 'M7 15l5 5 5-5M7 9l5-5 5 5',
+  // Lucide calendar, star, film, x
+  calendar: 'M8 2v4M16 2v4M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM3 10h18',
+  star: 'M12 2.5l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.3l-5.8 3.1 1.1-6.5-4.7-4.6 6.5-.9z',
+  film: 'M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM7 3v18M17 3v18M3 7.5h4M3 12h18M3 16.5h4M17 7.5h4M17 16.5h4',
+  x: 'M18 6L6 18M6 6l12 12',
   // Lucide image
   image: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM9 7a2 2 0 1 0 0 4 2 2 0 1 0 0-4zM21 15l-3.1-3.1a2 2 0 0 0-2.8 0L6 21',
   all: 'M4 13l2.5-7h11l2.5 7v6H4zM4 13h5l1 2h4l1-2h5',
@@ -188,6 +193,7 @@ function hay(f) {
   return f._h;
 }
 S.smart = [];
+S.tokens = [];
 S.open = new Set(JSON.parse(localStorage.getItem('openFolders') || '[""]'));
 
 async function load() {
@@ -255,9 +261,21 @@ function inView(f, v = S.view) {
   if (v.type === 'folder') return !v.id || f.p.startsWith(v.id + '/');
   return VIEWS[v.type].test(f);
 }
+function matchToken(f, t) {
+  const ym = f.d ? f.d.slice(0, t.v.length) : '';
+  switch (t.k) {
+    case 'tag': return f.t.includes(t.v);
+    case 'type': return f.k === t.v;
+    case 'in': return ym === t.v;
+    case 'before': return !!ym && ym < t.v;
+    case 'after': return !!ym && ym > t.v;
+    case 'rating': return f.r >= t.v;
+  }
+  return true;
+}
 function matches(f) {
-  if (S.kind && f.k !== S.kind) return false;
   if (!inView(f)) return false;
+  for (const t of S.tokens) if (!matchToken(f, t)) return false;
   if (S.q) { const hs = hay(f); for (const term of S.q.split(/\s+/)) if (term && !hs.includes(term)) return false; }
   return true;
 }
@@ -581,6 +599,167 @@ function tile(f) {
   if (f.r) el.append(h('span', { class: 'stars', text: '★'.repeat(f.r) }));
   return el;
 }
+
+// ============ search with filters (type tag:, type:, in:, rating:, before:, after:) ============
+const FILTERS = [
+  { k: 'tag', icon: 'tag', title: 'Has a tag', hint: 'name' },
+  { k: 'type', icon: 'film', title: 'Photos or videos', hint: 'photo or video' },
+  { k: 'in', icon: 'calendar', title: 'Taken in a month or year', hint: 'july 2026, 2025' },
+  { k: 'before', icon: 'clock', title: 'Taken before', hint: 'month or year' },
+  { k: 'after', icon: 'clock', title: 'Taken after', hint: 'month or year' },
+  { k: 'rating', icon: 'star', title: 'Rated at least', hint: '1 to 5 stars' },
+];
+const SP = { open: false, items: [], hi: -1 };
+const periodLabel = v => (v.length === 4 ? v : `${MONTHS[+v.slice(5, 7) - 1]} ${v.slice(0, 4)}`);
+function tokenLabel(t) {
+  if (t.k === 'tag') return S.tags.get(t.v)?.name || '?';
+  if (t.k === 'type') return t.v === 'photo' ? 'Photos' : 'Videos';
+  if (t.k === 'rating') return `${'★'.repeat(t.v)}${t.v < 5 ? '+' : ''}`;
+  return periodLabel(t.v);
+}
+function periods() {
+  const months = new Map(), years = new Map();
+  for (const f of S.files) {
+    if (f.x || !f.d) continue;
+    const m = f.d.slice(0, 7), y = f.d.slice(0, 4);
+    months.set(m, (months.get(m) || 0) + 1);
+    years.set(y, (years.get(y) || 0) + 1);
+  }
+  const out = [];
+  for (const y of [...years.keys()].sort().reverse()) {
+    out.push({ v: y, n: years.get(y) });
+    for (const m of [...months.keys()].filter(m => m.startsWith(y)).sort().reverse()) out.push({ v: m, n: months.get(m) });
+  }
+  return out;
+}
+function valuesFor(k, q) {
+  q = q.trim().toLowerCase();
+  const has = (...xs) => !q || xs.some(x => String(x).toLowerCase().includes(q));
+  if (k === 'tag') return userTags().filter(t => has(t.name)).sort((a, b) => (b.n || 0) - (a.n || 0)).map(t => ({ tok: { k, v: t.id }, label: t.name, meta: (t.n || 0).toLocaleString(), dot: TAG_COLORS[t.id % TAG_COLORS.length] }));
+  if (k === 'type') return [['photo', 'Photos'], ['video', 'Videos']].filter(([v, l]) => has(v, l)).map(([v, l]) => ({ tok: { k, v }, label: l, meta: S.files.filter(f => !f.x && f.k === v).length.toLocaleString() }));
+  if (k === 'rating') return [5, 4, 3, 2, 1].filter(n => has(n, '★'.repeat(n))).map(n => ({ tok: { k, v: n }, label: `${'★'.repeat(n)}${n < 5 ? ' or more' : ''}` }));
+  const words = q.split(/\s+/).filter(Boolean);
+  return periods().filter(p => { const l = `${periodLabel(p.v)} ${p.v}`.toLowerCase(); return words.every(w => l.includes(w)); })
+    .map(p => ({ tok: { k, v: p.v }, label: periodLabel(p.v), meta: p.n.toLocaleString(), sub: p.v.length === 7 }));
+}
+function suggestions() {
+  const val = $('#search').value;
+  const m = /^\s*(\w+):(.*)$/.exec(val);
+  const f = m && FILTERS.find(x => x.k === m[1].toLowerCase());
+  if (f) return { head: f.title, items: valuesFor(f.k, m[2]).slice(0, 40), hi: 0 };
+  const q = val.trim().toLowerCase();
+  if (!q) return { head: 'Filters', items: FILTERS.map(x => ({ filter: x })), hi: -1 };
+  // plain text: offer filters whose key starts with it, plus matching tags and months
+  const items = [
+    ...FILTERS.filter(x => x.k.startsWith(q)).map(x => ({ filter: x })),
+    ...valuesFor('tag', q).slice(0, 4).map(i => ({ ...i, kind: 'Tag' })),
+    ...(q.length > 2 ? valuesFor('in', q).slice(0, 3).map(i => ({ ...i, kind: 'Taken in' })) : []),
+  ];
+  return { head: items.length ? 'Suggestions' : '', items, hi: -1 };
+}
+function renderSearchPop() {
+  let pop = $('#searchPop');
+  const sg = suggestions();
+  SP.items = sg.items;
+  if (SP.hi >= SP.items.length || SP.hi < sg.hi) SP.hi = sg.hi;
+  if (!SP.open || !sg.items.length) { pop?.remove(); $('#search').setAttribute('aria-expanded', 'false'); return; }
+  if (!pop) { pop = h('div', { id: 'searchPop', role: 'listbox' }); document.body.append(pop); }
+  $('#search').setAttribute('aria-expanded', 'true');
+  const rows = sg.items.map((it, i) => {
+    let row;
+    if (it.filter) {
+      row = h('div', { class: 'sp-row filter' }, h('span', { class: 'sp-ico', html: icon(it.filter.icon, 18, 1.8) }),
+        h('div', {}, h('div', { class: 'sp-title', text: it.filter.title }), h('div', { class: 'sp-hint' }, h('b', { text: `${it.filter.k}: ` }), it.filter.hint)));
+    } else {
+      row = h('div', { class: 'sp-row value' + (it.sub ? ' sub' : '') },
+        it.dot ? h('span', { class: 'dot', style: `background:${it.dot}` }) : null,
+        it.kind ? h('span', { class: 'sp-kind', text: it.kind }) : null,
+        h('span', { class: 'sp-label', text: it.label }), it.meta ? h('span', { class: 'sp-meta', text: it.meta }) : null);
+    }
+    row.setAttribute('role', 'option');
+    if (i === SP.hi) row.classList.add('on');
+    row.addEventListener('mousedown', e => { e.preventDefault(); pickSuggestion(i); });
+    row.addEventListener('mousemove', () => { if (SP.hi !== i) { SP.hi = i; $$('#searchPop .sp-row').forEach((r, j) => r.classList.toggle('on', j === i)); } });
+    return row;
+  });
+  pop.replaceChildren(...(sg.head ? [h('div', { class: 'sp-head', text: sg.head })] : []), ...rows);
+  const r = $('#searchBox').getBoundingClientRect();
+  const w = Math.max(r.width, 340);
+  pop.style.width = `${w}px`;
+  pop.style.left = `${Math.min(r.left, innerWidth - w - 8)}px`;
+  pop.style.top = `${r.bottom + 6}px`;
+  pop.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+}
+function pickSuggestion(i) {
+  const it = SP.items[i];
+  if (!it) return;
+  const input = $('#search');
+  if (it.filter) { input.value = `${it.filter.k}:`; SP.hi = 0; }
+  else {
+    addToken(it.tok);
+    input.value = '';
+    SP.hi = -1;
+  }
+  input.focus();
+  applySearch();
+}
+function addToken(tok) {
+  // one type/in/before/after/rating at a time; tags stack
+  S.tokens = S.tokens.filter(t => (tok.k === 'tag' ? !(t.k === 'tag' && t.v === tok.v) : t.k !== tok.k));
+  S.tokens.push(tok);
+  renderChips();
+}
+function removeToken(i) {
+  S.tokens.splice(i, 1);
+  renderChips();
+  applySearch();
+}
+function renderChips() {
+  $('#chips').replaceChildren(...S.tokens.map((t, i) => h('span', { class: 'tok', title: `${t.k}: ${tokenLabel(t)}` },
+    h('span', { class: 'k', text: `${t.k}:` }), h('span', { class: 'v', text: tokenLabel(t) }),
+    h('button', { 'aria-label': `Remove ${t.k} filter`, html: icon('x', 11, 2.4), onmousedown: e => { e.preventDefault(); removeToken(i); } }))));
+  $('#search').placeholder = S.tokens.length ? '' : 'Search';
+  $('#searchClear').hidden = !S.tokens.length && !$('#search').value;
+}
+let searchTimer = 0;
+function applySearch() {
+  const val = $('#search').value;
+  const filterTyping = /^\s*\w+:/.test(val) && FILTERS.some(f => val.trim().toLowerCase().startsWith(f.k + ':'));
+  S.q = filterTyping ? '' : val.trim().toLowerCase();
+  $('#searchClear').hidden = !S.tokens.length && !val;
+  renderSearchPop();
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { renderGrid(false); renderToolbar(); renderInspector(); }, 100);
+}
+function clearSearch() {
+  S.tokens = []; $('#search').value = '';
+  renderChips(); applySearch();
+}
+function wireSearch() {
+  const input = $('#search');
+  $('#searchClear').innerHTML = icon('x', 12, 2.4);
+  $('#searchClear').addEventListener('mousedown', e => { e.preventDefault(); clearSearch(); input.focus(); });
+  $('#searchBox').addEventListener('mousedown', e => { if (e.target === e.currentTarget || e.target.closest('#searchIcon')) { e.preventDefault(); input.focus(); } });
+  input.addEventListener('focus', () => { SP.open = true; renderSearchPop(); });
+  input.addEventListener('blur', () => { SP.open = false; renderSearchPop(); });
+  input.addEventListener('input', () => { SP.open = true; applySearch(); });
+  input.addEventListener('keydown', e => {
+    const n = SP.items.length;
+    if (e.key === 'ArrowDown' && SP.open && n) { e.preventDefault(); SP.hi = (SP.hi + 1) % n; renderSearchPop(); }
+    else if (e.key === 'ArrowUp' && SP.open && n) { e.preventDefault(); SP.hi = (SP.hi - 1 + n) % n; renderSearchPop(); }
+    else if ((e.key === 'Enter' || e.key === 'Tab') && SP.open && SP.hi >= 0) { e.preventDefault(); pickSuggestion(SP.hi); }
+    else if (e.key === 'Enter') { SP.open = false; renderSearchPop(); $('#grid').focus(); }
+    else if (e.key === 'Backspace' && !input.value && S.tokens.length) { e.preventDefault(); removeToken(S.tokens.length - 1); }
+    else if (e.key === 'Escape') {
+      e.preventDefault(); e.stopPropagation();
+      if (SP.open && SP.items.length) { SP.open = false; renderSearchPop(); }
+      else if (input.value || S.tokens.length) clearSearch();
+      else input.blur();
+    }
+  });
+  addEventListener('resize', () => { if (SP.open) renderSearchPop(); });
+}
+
 // ============ selection ============
 function syncSel() {
   for (const t of $$('#grid .tile')) t.classList.toggle('sel', S.sel.has(+t.dataset.id));
@@ -1053,8 +1232,9 @@ async function enterLibrary() {
   closeSwitcher();
   hideWelcome();
   nat({ cmd: 'windowMode', mode: 'library' });
-  Object.assign(S, { files: [], byId: new Map(), tags: new Map(), view: { type: 'all', id: null }, hist: [{ type: 'all', id: null }], hpos: 0, q: '', sel: new Set(), anchor: null, lb: null, imp: null, jobs: {} });
+  Object.assign(S, { files: [], byId: new Map(), tags: new Map(), view: { type: 'all', id: null }, hist: [{ type: 'all', id: null }], hpos: 0, q: '', tokens: [], sel: new Set(), anchor: null, lb: null, imp: null, jobs: {} });
   $('#search').value = '';
+  renderChips();
   S.config = await api('/api/config');
   await load();
   renderFoot();
@@ -1325,18 +1505,7 @@ function wire() {
     localStorage.setItem('asc', S.asc ? '1' : '0');
     renderGrid(false);
   }));
-  $('#kindSeg').addEventListener('click', e => {
-    const b = e.target.closest('button');
-    if (!b) return;
-    S.kind = b.dataset.kind;
-    $$('#kindSeg button').forEach(x => x.classList.toggle('on', x === b));
-    renderGrid(false); renderToolbar(); renderInspector();
-  });
-  let qt;
-  $('#search').addEventListener('input', e => {
-    clearTimeout(qt);
-    qt = setTimeout(() => { S.q = e.target.value.trim().toLowerCase(); renderGrid(false); renderToolbar(); renderInspector(); }, 120);
-  });
+  wireSearch();
 
   const grid = $('#grid');
   grid.addEventListener('mousedown', e => {

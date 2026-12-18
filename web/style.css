@@ -73,9 +73,40 @@ svg { display: block; flex: none; }
 .seg button { border: 0; border-radius: 5px; padding: 3px 12px; background: none; color: var(--text); }
 .seg button.on { background: var(--ctl-on); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); }
 .search {
-  display: flex; align-items: center; gap: 6px; width: 180px; height: 28px; padding: 0 8px;
-  border-radius: 7px; background: var(--ctl); color: var(--sub); flex: none;
+  display: flex; align-items: center; gap: 6px; width: 300px; min-width: 160px; height: 28px; padding: 0 6px 0 8px;
+  border-radius: 7px; background: var(--ctl); color: var(--sub); flex: 0 1 300px; overflow: hidden; cursor: text;
 }
+#searchIcon { display: flex; flex: none; }
+#chips { display: flex; gap: 4px; flex: none; max-width: 70%; overflow: hidden; }
+.tok { display: inline-flex; align-items: center; gap: 3px; height: 20px; padding: 0 2px 0 7px; border-radius: 5px; background: color-mix(in srgb, var(--accent) 26%, transparent); color: var(--text); font-size: 12px; white-space: nowrap; }
+.tok .k { color: color-mix(in srgb, var(--accent) 60%, white); font-weight: 600; }
+.tok button { border: 0; background: none; color: var(--sub); width: 16px; height: 16px; padding: 0; display: grid; place-items: center; border-radius: 4px; }
+.tok button:hover { color: var(--text); background: rgba(255, 255, 255, 0.12); }
+#searchClear { border: 0; background: none; color: var(--sub); width: 18px; height: 18px; padding: 0; display: grid; place-items: center; border-radius: 50%; flex: none; }
+#searchClear:hover { color: var(--text); background: rgba(255, 255, 255, 0.12); }
+#searchClear[hidden] { display: none; }
+
+/* ---- search suggestions (Discord-style filters) ---- */
+#searchPop {
+  position: fixed; z-index: 60; max-height: min(460px, 70vh); overflow-y: auto; padding: 6px;
+  border-radius: 10px; background: var(--menu); border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px);
+  animation: pop-in 0.12s ease-out;
+}
+.sp-head { font-size: 11px; font-weight: 600; color: var(--sub); padding: 6px 10px 4px; }
+.sp-row { display: flex; align-items: center; gap: 12px; padding: 7px 10px; border-radius: 7px; cursor: default; }
+.sp-row.on { background: var(--ctl); }
+.sp-row.filter { padding: 8px 10px; }
+.sp-ico { color: var(--sub); display: flex; flex: none; }
+.sp-title { font-weight: 600; }
+.sp-hint { color: var(--sub); font-size: 12px; margin-top: 1px; }
+.sp-hint b { color: var(--text); font-weight: 600; }
+.sp-row.value { gap: 9px; }
+.sp-row.value.sub { padding-left: 24px; }
+.sp-row .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.sp-kind { color: var(--sub); font-size: 12px; min-width: 56px; }
+.sp-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sp-meta { color: var(--sub); font-variant-numeric: tabular-nums; font-size: 12px; }
 .search:focus-within { box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent); }
 .search input { border: 0; background: none; outline: none; width: 100%; color: var(--text); }
 .search input::placeholder { color: var(--sub); }
@@ -135,7 +166,7 @@ input[type=range] { accent-color: var(--accent); }
 .tb-title b { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tb-title span { font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tb-space { flex: 1; min-width: 8px; align-self: stretch; }
-@container (max-width: 760px) { .search { width: 130px; } .seg button { padding: 3px 9px; } }
+
 
 /* ---- grid ---- */
 #gridWrap { flex: 1; min-height: 0; position: relative; }

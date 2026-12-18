@@ -23,11 +23,8 @@
       <button class="icon-btn" id="btnFwd" aria-label="Forward"></button>
       <div class="tb-title" data-drag><b id="viewTitle">All Items</b><span id="viewSub"></span></div>
       <div class="tb-space" data-drag></div>
-      <div class="seg" id="kindSeg" role="group" aria-label="Type">
-        <button data-kind="" class="on">All</button><button data-kind="photo">Photos</button><button data-kind="video">Videos</button>
-      </div>
-      <button class="icon-btn" id="btnView" aria-label="View options" title="Sort and thumbnail size"></button>
-      <label class="search"><span id="searchIcon"></span><input id="search" type="search" placeholder="Search" aria-label="Search" spellcheck="false" autocomplete="off"></label>
+      <button class="icon-btn" id="btnView" aria-label="Sort" title="Sort"></button>
+      <div class="search" id="searchBox"><span id="searchIcon"></span><span id="chips"></span><input id="search" type="text" placeholder="Search" aria-label="Search" spellcheck="false" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="searchPop"><button id="searchClear" aria-label="Clear search" hidden></button></div>
       <button class="icon-btn on" id="btnInspector" aria-label="Hide info" title="Info (⌘I)"></button>
     </header>
     <div id="gridWrap">

@@ -65,6 +65,20 @@ Without `--library`, commands use the library the app opened last. `--tz` is onl
 4. Video container creation time, converted to `--tz`
 5. File modification time in `--tz`
 
+### Search
+
+Click the search field to see the filters. Pick one (or type it), then pick a value; it becomes a chip, and Backspace removes the last chip. Filters combine with each other and with plain text.
+
+| Filter | Example |
+| --- | --- |
+| `tag:` | `tag:2026-china` (several tags must all match) |
+| `type:` | `type:video` |
+| `in:` | `in:july 2026`, `in:2025` |
+| `before:` / `after:` | `after:may 2026` |
+| `rating:` | `rating:4` (4 stars or more) |
+
+Plain text matches file names, folders, tags, captions and month names.
+
 ### Shortcuts
 
 | Key | Action |
