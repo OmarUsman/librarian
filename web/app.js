@@ -767,7 +767,7 @@ function globeReady(container) {
       center: [0, 20], zoom: 1.4,
       style: placesStyle(),
     });
-    map.addControl(new ml.AttributionControl({ compact: true, customAttribution: '© OpenStreetMap contributors · OpenFreeMap' }), 'bottom-right');
+    map.addControl(new ml.AttributionControl({ compact: true, customAttribution: '© OpenStreetMap contributors · OpenFreeMap' }), 'bottom-left');
     map.addControl({
       onAdd() {
         const btn = h('button', { type: 'button', class: 'globe-home', title: 'Show all places (H)', 'aria-label': 'Show all places', html: HOME_SVG, onclick: () => globeHome() });

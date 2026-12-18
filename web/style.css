@@ -487,6 +487,6 @@ input[type=range] { accent-color: var(--accent); }
 .maplibregl-ctrl-attrib.maplibregl-compact:not(:hover) .maplibregl-ctrl-attrib-inner { display: none; }
 .maplibregl-ctrl-attrib.maplibregl-compact:not(:hover) { padding: 0; }
 .maplibregl-ctrl-attrib-button { filter: invert(1); opacity: 0.6; }
-.map-credit { position: absolute; z-index: 2; right: 5px; bottom: 3px; font-size: 9px; color: rgba(255, 255, 255, 0.45); pointer-events: none; }
+.map-credit { position: absolute; z-index: 2; left: 6px; bottom: 3px; font-size: 9px; color: rgba(255, 255, 255, 0.45); pointer-events: none; }
 .globe-home { display: flex !important; align-items: center; justify-content: center; color: #e8e8ea; }
 .globe-home:hover { background: rgba(255, 255, 255, 0.08) !important; }
