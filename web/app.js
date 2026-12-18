@@ -735,7 +735,10 @@ function placesStyle() {
       { id: 'ice', type: 'fill', source: 'omt', 'source-layer': 'landcover', filter: ['==', ['get', 'class'], 'ice'], paint: { 'fill-color': '#2b2d33' } },
       { id: 'park', type: 'fill', source: 'omt', 'source-layer': 'park', minzoom: 9, paint: { 'fill-color': '#232a27', 'fill-opacity': 0.7 } },
       { id: 'water', type: 'fill', source: 'omt', 'source-layer': 'water', paint: { 'fill-color': '#12161d' } },
-      { id: 'borders', type: 'line', source: 'omt', 'source-layer': 'boundary', filter: ['all', ['==', ['get', 'admin_level'], 2], ['!=', ['get', 'maritime'], 1]], paint: { 'line-color': '#4a4d55', 'line-width': ['interpolate', ['linear'], ['zoom'], 1, 0.5, 6, 1.1], 'line-opacity': 0.7 } },
+      { id: 'borders', type: 'line', source: 'omt', 'source-layer': 'boundary', filter: ['all', ['==', ['get', 'admin_level'], 2], ['!=', ['get', 'maritime'], 1],
+        // no lines inside Palestine (the Green Line, Gaza) and no Israeli claim lines
+        ['!', ['all', ['any', ['==', ['get', 'adm0_l'], 'ISR'], ['==', ['get', 'adm0_r'], 'ISR']], ['any', ['!', ['has', 'adm0_l']], ['!', ['has', 'adm0_r']]]]],
+        ['!=', ['get', 'claimed_by'], 'IL']], paint: { 'line-color': '#4a4d55', 'line-width': ['interpolate', ['linear'], ['zoom'], 1, 0.5, 6, 1.1], 'line-opacity': 0.7 } },
       { id: 'roads', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 7, filter: ['in', ['get', 'class'], ['literal', ['motorway', 'trunk', 'primary']]],
         paint: { 'line-color': '#34363c', 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 7, 0.4, 12, 1.6, 16, 5] } },
       { id: 'streets', type: 'line', source: 'omt', 'source-layer': 'transportation', minzoom: 13, filter: ['in', ['get', 'class'], ['literal', ['secondary', 'tertiary', 'minor']]],
