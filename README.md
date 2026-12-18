@@ -3,7 +3,7 @@
 A small, portable photo and video library for an external drive. Put the app on the drive next to your media, open it on Mac or Windows, and browse everything on one scrolling timeline instead of clicking through folders.
 
 - One grid of every photo and video, grouped by month
-- Sidebar with All, Recents, Tags, Trash, Smart Folders and a Folders tree
+- Sidebar with All, Recents (what you opened or changed lately), Tags, Trash, Smart Folders and a Folders tree
 - Tags and notes stored in a SQLite database inside the library, not in folder names
 - Smart folders that fill themselves from rules (type, tags, dates, text)
 - Search and filter by type

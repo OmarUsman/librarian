@@ -58,6 +58,8 @@ CREATE TABLE IF NOT EXISTS smart_folders (
 var migrations = []string{
 	`ALTER TABLE files ADD COLUMN trashed INTEGER NOT NULL DEFAULT 0`, // unix time it was moved to Trash
 	`UPDATE tags SET kind='tag' WHERE kind != 'tag'`,                  // trips are plain tags now
+	`ALTER TABLE files ADD COLUMN opened INTEGER NOT NULL DEFAULT 0`,  // unix time last opened in the viewer
+	`ALTER TABLE files ADD COLUMN changed INTEGER NOT NULL DEFAULT 0`, // unix time its tags, caption or trash state last changed by hand
 }
 
 type DB struct{ db *sql.DB }
@@ -299,11 +301,13 @@ type FileJSON struct {
 	Note   string  `json:"no"`
 	Added  int64   `json:"a"`
 	Trash  int64   `json:"x"` // when it was moved to Trash, 0 if not
+	Opened int64   `json:"o"` // when it was last opened, 0 if never
+	Change int64   `json:"c"` // when it was last changed by hand (not by an import), 0 if never
 	Tags   []int64 `json:"t"`
 }
 
 func (d *DB) ListFiles() ([]*FileJSON, error) {
-	rows, err := d.db.Query(`SELECT id,path,name,kind,size,mtime,day,taken,width,height,duration,vcodec,pixfmt,acodec,rating,note,added,trashed
+	rows, err := d.db.Query(`SELECT id,path,name,kind,size,mtime,day,taken,width,height,duration,vcodec,pixfmt,acodec,rating,note,added,trashed,opened,changed
 		FROM files WHERE missing=0 AND kind != 'proxy'`)
 	if err != nil {
 		return nil, err
@@ -313,7 +317,7 @@ func (d *DB) ListFiles() ([]*FileJSON, error) {
 	for rows.Next() {
 		f := &FileJSON{Tags: []int64{}}
 		if err := rows.Scan(&f.ID, &f.Path, &f.Name, &f.Kind, &f.Size, &f.Mtime, &f.Day, &f.Taken, &f.W, &f.H, &f.Dur,
-			&f.VCodec, &f.PixFmt, &f.ACodec, &f.Rating, &f.Note, &f.Added, &f.Trash); err != nil {
+			&f.VCodec, &f.PixFmt, &f.ACodec, &f.Rating, &f.Note, &f.Added, &f.Trash, &f.Opened, &f.Change); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -508,6 +512,25 @@ func (d *DB) SaveSmartFolder(f *SmartFolder) error {
 func (d *DB) DeleteSmartFolder(id int64) error {
 	_, err := d.db.Exec(`DELETE FROM smart_folders WHERE id=?`, id)
 	return err
+}
+
+// Touch records that files were opened ("opened") or changed by hand ("changed"), for Recents.
+func (d *DB) Touch(ids []int64, column string) error {
+	if column != "opened" && column != "changed" {
+		return fmt.Errorf("unknown column %q", column)
+	}
+	tx, err := d.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	now := time.Now().Unix()
+	for _, id := range ids {
+		if _, err := tx.Exec(`UPDATE files SET `+column+`=? WHERE id=?`, now, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (d *DB) UpdateFiles(ids []int64, rating *int, note *string) error {

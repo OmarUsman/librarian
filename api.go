@@ -40,6 +40,20 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /api/smart/save", a.hSmartSave)
 	mux.HandleFunc("POST /api/smart/delete", a.hSmartDelete)
 	mux.HandleFunc("POST /api/files/update", a.hUpdateFiles)
+	mux.HandleFunc("POST /api/opened", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID int64 `json:"id"`
+		}
+		if err := readJSON(r, &req); err != nil {
+			httpErr(w, err, 400)
+			return
+		}
+		if err := a.DB.Touch([]int64{req.ID}, "opened"); err != nil {
+			httpErr(w, err, 500)
+			return
+		}
+		writeJSON(w, map[string]bool{"ok": true})
+	})
 	mux.HandleFunc("POST /api/scan", a.hScan)
 	mux.HandleFunc("POST /api/import", a.hImport)
 	mux.HandleFunc("POST /api/reveal", a.hReveal)
@@ -142,6 +156,7 @@ func (a *App) hApplyTags(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, err, 409)
 		return
 	}
+	a.touchChanged(req.IDs)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -189,6 +204,7 @@ func (a *App) hTrash(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, err, 500)
 		return
 	}
+	a.touchChanged(req.IDs)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -277,6 +293,7 @@ func (a *App) hUpdateFiles(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, err, 500)
 		return
 	}
+	a.touchChanged(req.IDs)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -439,4 +456,11 @@ func serveFile(w http.ResponseWriter, r *http.Request, p, ctype string) {
 	}
 	w.Header().Set("Content-Type", ctype)
 	http.ServeContent(w, r, "", st.ModTime(), f)
+}
+
+// touchChanged marks files as changed by hand, for Recents. Imports don't call it.
+func (a *App) touchChanged(ids []int64) {
+	if err := a.DB.Touch(ids, "changed"); err != nil {
+		log.Printf("recents: %v", err)
+	}
 }

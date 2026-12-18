@@ -180,7 +180,7 @@ const S = {
 const tagsOf = f => f.t.map(id => S.tags.get(id)).filter(Boolean);
 const userTags = () => [...S.tags.values()].sort((a, b) => a.name.localeCompare(b.name));
 const TAG_COLORS = ['#ff9f0a', '#bf5af2', '#30d158', '#64d2ff', '#ff375f', '#ffd60a', '#5e5ce6', '#ac8e68'];
-const RECENT_MS = 30 * 864e5;
+const lastUsed = f => Math.max(f.o || 0, f.c || 0);
 // The cache key changes per library and when its cache is emptied, so the browser never shows stale thumbnails.
 const thumbURL = f => `/thumb/${f.id}?v=${f.m}&c=${S.config.cache}`;
 const dirOf = p => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
@@ -226,7 +226,8 @@ function renderAll(keepScroll) {
 // all · recent · trash · tags (overview) · tag:id · smart:id · folder:path
 const VIEWS = {
   all: { title: 'All', icon: 'all', test: f => !f.x },
-  recent: { title: 'Recents', icon: 'clock', test: f => !f.x && f.a * 1000 > Date.now() - RECENT_MS },
+  // Recents is a history: items you opened or changed by hand. Imports alone don't count.
+  recent: { title: 'Recents', icon: 'clock', test: f => !f.x && lastUsed(f) > 0 },
   tags: { title: 'Tags', icon: 'tag', test: () => false },
   trash: { title: 'Trash', icon: 'trash', test: f => !!f.x },
 };
@@ -278,6 +279,7 @@ function matches(f) {
 }
 function compare(a, b) {
   if (S.view.type === 'trash') return b.x - a.x;
+  if (S.view.type === 'recent') return lastUsed(b) - lastUsed(a);
   const r = (a.d || '').localeCompare(b.d || '') || (a.tk || '').localeCompare(b.tk || '') || a.n.localeCompare(b.n);
   return S.asc ? r : -r;
 }
@@ -407,7 +409,7 @@ const emptyTrash = guarded(async () => {
 });
 const setTrash = guarded(async (ids, on) => {
   await api('/api/trash', { ids, on });
-  for (const id of ids) { const f = S.byId.get(id); if (f) f.x = on ? Date.now() / 1000 : 0; }
+  for (const id of ids) { const f = S.byId.get(id); if (f) { f.x = on ? Date.now() / 1000 : 0; f.c = Math.floor(Date.now() / 1000); } }
   S.sel.clear(); S.anchor = null;
   renderAll(true);
   toast(on ? `Moved ${plural(ids.length, 'item')} to Trash` : `Put back ${plural(ids.length, 'item')}`);
@@ -554,7 +556,7 @@ function renderGrid(keepScroll) {
   S.order = list.map(f => f.id);
   const groups = new Map();
   for (const f of list) {
-    const k = f.d ? f.d.slice(0, 7) : 'undated';
+    const k = S.view.type === 'recent' ? recentBucket(lastUsed(f)) : f.d ? f.d.slice(0, 7) : 'undated';
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(f);
   }
@@ -566,7 +568,7 @@ function renderGrid(keepScroll) {
     const tiles = h('div', { class: 'tiles' });
     for (const f of fs) tiles.append(tile(f));
     frag.append(h('section', { class: 'month', 'data-month': k },
-      h('div', { class: 'month-head' }, h('h2', { text: monthTitle(k) }), h('span', { class: 'meta', text: meta })), tiles));
+      h('div', { class: 'month-head' }, h('h2', { text: S.view.type === 'recent' ? k : monthTitle(k) }), h('span', { class: 'meta', text: meta })), tiles));
   }
   grid.replaceChildren();
   if (S.view.type === 'trash' && list.length) {
@@ -576,7 +578,7 @@ function renderGrid(keepScroll) {
   }
   if (!list.length) {
     grid.append(S.files.length
-      ? h('div', { class: 'empty' }, h('h3', { text: S.q ? 'No Results' : S.view.type === 'trash' ? 'Trash Is Empty' : 'Nothing Here' }), S.q ? `Nothing matches “${$('#search').value}”.` : S.view.type === 'trash' ? 'Items you move to Trash show here until you empty it.' : 'There are no items in this view.')
+      ? h('div', { class: 'empty' }, h('h3', { text: S.q ? 'No Results' : S.view.type === 'trash' ? 'Trash Is Empty' : S.view.type === 'recent' ? 'No Recent Items' : 'Nothing Here' }), S.q ? `Nothing matches “${$('#search').value}”.` : S.view.type === 'trash' ? 'Items you move to Trash show here until you empty it.' : S.view.type === 'recent' ? 'Photos and videos you open, tag or caption show here, newest first. Imports don’t count.' : 'There are no items in this view.')
       : h('div', { class: 'empty' }, h('h3', { text: 'Your Library Is Empty' }), 'Click + at the top of the sidebar to import photos and videos.'));
   }
   grid.append(frag);
@@ -892,7 +894,7 @@ function renderInspector() {
     cap.addEventListener('blur', guarded(async () => {
       if (cap.value === (one.no || '')) return;
       await api('/api/files/update', { ids, note: cap.value });
-      one.no = cap.value; one._h = null;
+      one.no = cap.value; one._h = null; one.c = Math.floor(Date.now() / 1000);
     }));
     card.append(h('div', { class: 'row' }, cap));
   }
@@ -954,6 +956,24 @@ function canPlayNative(f) {
   return ['vp9', 'av1'].includes(f.vc);
 }
 function openViewer(id) { S.lb = id; $('#viewer').hidden = false; renderViewer(true); }
+// Group Recents like a browser history.
+function recentBucket(sec) {
+  const d = new Date(sec * 1000), now = new Date();
+  const day = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((day(now) - day(d)) / 864e5);
+  if (days <= 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  if (days < 7) return 'Earlier This Week';
+  if (days < 30) return 'Earlier This Month';
+  return `${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+function markOpened(id) {
+  const f = S.byId.get(id);
+  if (!f) return;
+  f.o = Math.floor(Date.now() / 1000);
+  api('/api/opened', { id }).catch(() => {});
+  renderNav();
+}
 function closeViewer() {
   if (S.lb !== null) { const id = S.lb; S.lb = null; select([id], id); $(`#grid .tile[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' }); }
   const v = $('#viewer'); v.hidden = true; v.replaceChildren();
@@ -965,6 +985,7 @@ function stepViewer(d) {
   renderViewer(true);
 }
 function renderViewer(media) {
+  if (media) markOpened(S.lb);
   const f = S.byId.get(S.lb);
   if (!f) return closeViewer();
   const v = $('#viewer');
