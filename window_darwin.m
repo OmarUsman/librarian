@@ -1,6 +1,9 @@
 //go:build darwin
 
-// Native window for the macOS app: a WKWebView showing the local UI, with standard menus.
+// Native window for the macOS app: a WKWebView showing the local UI under a
+// hidden title bar, with standard menus and a small bridge (window.webkit.
+// messageHandlers.native) for native context menus, the folder picker and
+// dragging the window from the page's toolbar.
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
 #include <stdlib.h>
@@ -9,10 +12,11 @@ extern int goBusy(void);
 extern void goWillTerminate(void);
 extern void goShowLibrary(void);
 
-@interface LibrarianApp : NSObject <NSApplicationDelegate, NSWindowDelegate, WKUIDelegate>
+@interface LibrarianApp : NSObject <NSApplicationDelegate, NSWindowDelegate, WKUIDelegate, WKScriptMessageHandlerWithReply>
 @property (strong) NSWindow *window;
 @property (strong) WKWebView *web;
 @property (copy) NSString *url;
+@property (copy) NSString *picked; // id chosen in a popup menu
 @end
 
 static LibrarianApp *librarian;
@@ -28,19 +32,41 @@ static BOOL okToQuit(void) {
 	return [a runModal] != NSAlertFirstButtonReturn;
 }
 
+static NSString *hexColor(NSColor *c) {
+	NSColor *s = [c colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+	if (!s) return @"#0a84ff";
+	return [NSString stringWithFormat:@"#%02x%02x%02x",
+		(int)lround(s.redComponent * 255), (int)lround(s.greenComponent * 255), (int)lround(s.blueComponent * 255)];
+}
+
+static NSString *accentScript(void) {
+	return [NSString stringWithFormat:
+		@"window.librarianNative=true;document.documentElement.style.setProperty('--accent','%@');",
+		hexColor([NSColor controlAccentColor])];
+}
+
 @implementation LibrarianApp
 
 - (void)applicationDidFinishLaunching:(NSNotification *)n {
 	NSWindow *w = [[NSWindow alloc]
 		initWithContentRect:NSMakeRect(0, 0, 1440, 900)
-		styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-		          NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+		styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
+		          NSWindowStyleMaskResizable | NSWindowStyleMaskFullSizeContentView
 		backing:NSBackingStoreBuffered
 		defer:NO];
 	w.title = @"Librarian";
-	w.minSize = NSMakeSize(900, 560);
+	w.titleVisibility = NSWindowTitleHidden;
+	w.titlebarAppearsTransparent = YES;
+	// An empty unified toolbar makes the title bar 52pt tall, so the traffic
+	// lights line up with the page's own toolbar.
+	w.toolbar = [[NSToolbar alloc] initWithIdentifier:@"LibrarianToolbar"];
+	if (@available(macOS 11.0, *)) {
+		w.toolbarStyle = NSWindowToolbarStyleUnified;
+		w.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+	}
+	w.minSize = NSMakeSize(980, 600);
 	w.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-	w.backgroundColor = [NSColor colorWithSRGBRed:0x17/255.0 green:0x18/255.0 blue:0x1b/255.0 alpha:1];
+	w.backgroundColor = [NSColor colorWithSRGBRed:0x1c/255.0 green:0x1c/255.0 blue:0x1e/255.0 alpha:1];
 	w.tabbingMode = NSWindowTabbingModeDisallowed;
 	w.releasedWhenClosed = NO;
 	w.delegate = self;
@@ -51,6 +77,11 @@ static BOOL okToQuit(void) {
 	if (@available(macOS 12.3, *)) {
 		cfg.preferences.elementFullscreenEnabled = YES;
 	}
+	WKUserContentController *ucc = cfg.userContentController;
+	[ucc addUserScript:[[WKUserScript alloc] initWithSource:accentScript()
+		injectionTime:WKUserScriptInjectionTimeAtDocumentStart forMainFrameOnly:YES]];
+	[ucc addScriptMessageHandlerWithReply:self contentWorld:[WKContentWorld pageWorld] name:@"native"];
+
 	WKWebView *web = [[WKWebView alloc] initWithFrame:w.contentView.bounds configuration:cfg];
 	web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 	web.UIDelegate = self;
@@ -60,8 +91,14 @@ static BOOL okToQuit(void) {
 
 	self.window = w;
 	self.web = web;
+	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(colorsChanged:)
+		name:NSSystemColorsDidChangeNotification object:nil];
 	[w makeKeyAndOrderFront:nil];
 	[NSApp activateIgnoringOtherApps:YES];
+}
+
+- (void)colorsChanged:(NSNotification *)n {
+	[self.web evaluateJavaScript:accentScript() completionHandler:nil];
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return YES; }
@@ -79,10 +116,100 @@ static BOOL okToQuit(void) {
 	return NO;
 }
 
+// ---- menu bar actions ----
+
 - (void)showLibrary:(id)sender { goShowLibrary(); }
 - (void)reloadPage:(id)sender { [self.web reload]; }
 
-// JavaScript alert(), confirm() and prompt() as native sheets.
+// Menu items tagged with a command name run librarian.command(name) in the page.
+- (void)pageCommand:(NSMenuItem *)sender {
+	NSString *js = [NSString stringWithFormat:@"window.librarian&&librarian.command('%@')", sender.representedObject];
+	[self.web evaluateJavaScript:js completionHandler:nil];
+}
+
+// ---- bridge from the page ----
+
+- (void)userContentController:(WKUserContentController *)ucc didReceiveScriptMessage:(WKScriptMessage *)msg
+	replyHandler:(void (^)(id, NSString *))reply {
+	NSDictionary *m = [msg.body isKindOfClass:[NSDictionary class]] ? msg.body : @{};
+	NSString *cmd = m[@"cmd"];
+	if ([cmd isEqual:@"drag"]) {
+		NSEvent *e = [NSApp currentEvent];
+		if (e.type == NSEventTypeLeftMouseDown) [self.window performWindowDragWithEvent:e];
+		reply(nil, nil);
+	} else if ([cmd isEqual:@"zoom"]) {
+		NSString *action = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleActionOnDoubleClick"];
+		if ([action isEqual:@"Minimize"]) [self.window performMiniaturize:nil];
+		else if (![action isEqual:@"None"]) [self.window performZoom:nil];
+		reply(nil, nil);
+	} else if ([cmd isEqual:@"menu"]) {
+		NSMenu *menu = [self buildMenu:m[@"items"]];
+		self.picked = nil;
+		[menu popUpMenuPositioningItem:nil atLocation:[NSEvent mouseLocation] inView:nil];
+		reply(self.picked, nil);
+	} else if ([cmd isEqual:@"copy"]) {
+		NSString *text = [m[@"text"] isKindOfClass:[NSString class]] ? m[@"text"] : @"";
+		[[NSPasteboard generalPasteboard] clearContents];
+		[[NSPasteboard generalPasteboard] setString:text forType:NSPasteboardTypeString];
+		reply(nil, nil);
+	} else if ([cmd isEqual:@"pickFolder"]) {
+		NSOpenPanel *p = [NSOpenPanel openPanel];
+		p.canChooseDirectories = YES;
+		p.canChooseFiles = NO;
+		p.allowsMultipleSelection = NO;
+		p.prompt = @"Choose";
+		p.message = @"Choose the folder to import from";
+		NSString *start = m[@"start"];
+		if ([start isKindOfClass:[NSString class]] && start.length) p.directoryURL = [NSURL fileURLWithPath:start];
+		[p beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) {
+			reply(r == NSModalResponseOK ? p.URL.path : nil, nil);
+		}];
+	} else {
+		reply(nil, @"unknown command");
+	}
+}
+
+// items: [{id,label,key,checked,disabled,items:[…]} | {sep:true}]
+- (NSMenu *)buildMenu:(NSArray *)items {
+	NSMenu *menu = [NSMenu new];
+	menu.autoenablesItems = NO;
+	if (![items isKindOfClass:[NSArray class]]) return menu;
+	for (NSDictionary *it in items) {
+		if (![it isKindOfClass:[NSDictionary class]]) continue;
+		if ([it[@"sep"] boolValue]) { [menu addItem:[NSMenuItem separatorItem]]; continue; }
+		NSString *label = [it[@"label"] isKindOfClass:[NSString class]] ? it[@"label"] : @"";
+		NSMenuItem *mi = [[NSMenuItem alloc] initWithTitle:label action:@selector(pickItem:) keyEquivalent:@""];
+		mi.target = self;
+		mi.representedObject = it[@"id"];
+		NSString *key = it[@"key"];
+		if ([key isKindOfClass:[NSString class]] && key.length) {
+			mi.keyEquivalent = [key lowercaseString];
+			NSEventModifierFlags mods = 0;
+			NSString *m = it[@"mods"];
+			if ([m isKindOfClass:[NSString class]]) {
+				if ([m containsString:@"cmd"]) mods |= NSEventModifierFlagCommand;
+				if ([m containsString:@"shift"]) mods |= NSEventModifierFlagShift;
+				if ([m containsString:@"alt"]) mods |= NSEventModifierFlagOption;
+			}
+			mi.keyEquivalentModifierMask = mods;
+		}
+		if ([it[@"checked"] boolValue]) mi.state = NSControlStateValueOn;
+		if ([it[@"disabled"] boolValue]) mi.enabled = NO;
+		if ([it[@"items"] isKindOfClass:[NSArray class]]) {
+			mi.action = nil;
+			mi.submenu = [self buildMenu:it[@"items"]];
+		}
+		[menu addItem:mi];
+	}
+	return menu;
+}
+
+- (void)pickItem:(NSMenuItem *)sender {
+	self.picked = [sender.representedObject isKindOfClass:[NSString class]] ? sender.representedObject : nil;
+}
+
+// ---- JavaScript alert(), confirm() and prompt() as native sheets ----
+
 - (void)webView:(WKWebView *)wv runJavaScriptAlertPanelWithMessage:(NSString *)msg
 	initiatedByFrame:(WKFrameInfo *)frame completionHandler:(void (^)(void))done {
 	NSAlert *a = [NSAlert new];
@@ -126,6 +253,11 @@ static NSMenuItem *item(NSMenu *m, NSString *title, SEL action, NSString *key, N
 	return i;
 }
 
+static void command(NSMenu *m, NSString *title, NSString *name, NSString *key, NSEventModifierFlags mods, LibrarianApp *d) {
+	NSMenuItem *i = item(m, title, @selector(pageCommand:), key, mods, d);
+	i.representedObject = name;
+}
+
 static NSMenu *submenu(NSMenu *bar, NSString *title) {
 	NSMenuItem *top = [bar addItemWithTitle:title action:nil keyEquivalent:@""];
 	NSMenu *m = [[NSMenu alloc] initWithTitle:title];
@@ -135,12 +267,11 @@ static NSMenu *submenu(NSMenu *bar, NSString *title) {
 
 static void buildMenus(LibrarianApp *d) {
 	NSEventModifierFlags cmd = NSEventModifierFlagCommand;
+	NSEventModifierFlags shift = NSEventModifierFlagShift;
 	NSMenu *bar = [NSMenu new];
 
 	NSMenu *app = submenu(bar, @"Librarian");
 	item(app, @"About Librarian", @selector(orderFrontStandardAboutPanel:), @"", 0, nil);
-	[app addItem:[NSMenuItem separatorItem]];
-	item(app, @"Show Library in Finder", @selector(showLibrary:), @"l", cmd | NSEventModifierFlagShift, d);
 	[app addItem:[NSMenuItem separatorItem]];
 	item(app, @"Hide Librarian", @selector(hide:), @"h", 0, nil);
 	item(app, @"Hide Others", @selector(hideOtherApplications:), @"h", cmd | NSEventModifierFlagOption, nil);
@@ -148,16 +279,32 @@ static void buildMenus(LibrarianApp *d) {
 	[app addItem:[NSMenuItem separatorItem]];
 	item(app, @"Quit Librarian", @selector(terminate:), @"q", 0, nil);
 
+	NSMenu *file = submenu(bar, @"File");
+	command(file, @"Import…", @"import", @"i", cmd | shift, d);
+	command(file, @"Look for New Files", @"rescan", @"", 0, d);
+	[file addItem:[NSMenuItem separatorItem]];
+	item(file, @"Show Library in Finder", @selector(showLibrary:), @"l", cmd | shift, d);
+	[file addItem:[NSMenuItem separatorItem]];
+	item(file, @"Close Window", @selector(performClose:), @"w", 0, nil);
+
 	NSMenu *edit = submenu(bar, @"Edit");
 	item(edit, @"Undo", @selector(undo:), @"z", 0, nil);
-	item(edit, @"Redo", @selector(redo:), @"z", cmd | NSEventModifierFlagShift, nil);
+	item(edit, @"Redo", @selector(redo:), @"z", cmd | shift, nil);
 	[edit addItem:[NSMenuItem separatorItem]];
 	item(edit, @"Cut", @selector(cut:), @"x", 0, nil);
 	item(edit, @"Copy", @selector(copy:), @"c", 0, nil);
 	item(edit, @"Paste", @selector(paste:), @"v", 0, nil);
 	item(edit, @"Select All", @selector(selectAll:), @"a", 0, nil);
+	[edit addItem:[NSMenuItem separatorItem]];
+	command(edit, @"Find", @"find", @"f", 0, d);
 
 	NSMenu *view = submenu(bar, @"View");
+	command(view, @"Show or Hide Sidebar", @"sidebar", @"s", cmd | NSEventModifierFlagControl, d);
+	command(view, @"Show or Hide Info", @"inspector", @"i", 0, d);
+	[view addItem:[NSMenuItem separatorItem]];
+	command(view, @"Zoom In", @"zoomIn", @"=", 0, d);
+	command(view, @"Zoom Out", @"zoomOut", @"-", 0, d);
+	[view addItem:[NSMenuItem separatorItem]];
 	item(view, @"Reload", @selector(reloadPage:), @"r", 0, d);
 	item(view, @"Enter Full Screen", @selector(toggleFullScreen:), @"f", cmd | NSEventModifierFlagControl, nil);
 

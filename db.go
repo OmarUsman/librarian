@@ -279,11 +279,12 @@ type FileJSON struct {
 	ACodec string  `json:"ac"`
 	Rating int     `json:"r"`
 	Note   string  `json:"no"`
+	Added  int64   `json:"a"`
 	Tags   []int64 `json:"t"`
 }
 
 func (d *DB) ListFiles() ([]*FileJSON, error) {
-	rows, err := d.db.Query(`SELECT id,path,name,kind,size,mtime,day,taken,width,height,duration,vcodec,pixfmt,acodec,rating,note
+	rows, err := d.db.Query(`SELECT id,path,name,kind,size,mtime,day,taken,width,height,duration,vcodec,pixfmt,acodec,rating,note,added
 		FROM files WHERE missing=0 AND kind != 'proxy'`)
 	if err != nil {
 		return nil, err
@@ -293,7 +294,7 @@ func (d *DB) ListFiles() ([]*FileJSON, error) {
 	for rows.Next() {
 		f := &FileJSON{Tags: []int64{}}
 		if err := rows.Scan(&f.ID, &f.Path, &f.Name, &f.Kind, &f.Size, &f.Mtime, &f.Day, &f.Taken, &f.W, &f.H, &f.Dur,
-			&f.VCodec, &f.PixFmt, &f.ACodec, &f.Rating, &f.Note); err != nil {
+			&f.VCodec, &f.PixFmt, &f.ACodec, &f.Rating, &f.Note, &f.Added); err != nil {
 			rows.Close()
 			return nil, err
 		}
