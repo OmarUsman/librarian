@@ -721,7 +721,7 @@ async function renderPlaces() {
 function placesStyle() {
   const label = (id, filter, size, color, extra = {}) => ({
     id, type: 'symbol', source: 'omt', 'source-layer': 'place', filter, ...extra,
-    layout: { 'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name']], 'text-font': ['Noto Sans Regular'], 'text-size': size, 'text-letter-spacing': 0.04, 'text-max-width': 8, ...(extra.layout || {}) },
+    layout: { 'text-field': ['case', ['==', ['get', 'iso_a2'], 'IL'], 'Palestine', ['coalesce', ['get', 'name:en'], ['get', 'name']]], 'text-font': ['Noto Sans Regular'], 'text-size': size, 'text-letter-spacing': 0.04, 'text-max-width': 8, ...(extra.layout || {}) },
     paint: { 'text-color': color, 'text-halo-color': 'rgba(10,11,13,0.85)', 'text-halo-width': 1.2 },
   });
   return {
@@ -742,7 +742,7 @@ function placesStyle() {
         paint: { 'line-color': '#2c2e33', 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 13, 0.5, 17, 4] } },
       { id: 'runways', type: 'line', source: 'omt', 'source-layer': 'aeroway', minzoom: 10, filter: ['in', ['get', 'class'], ['literal', ['runway', 'taxiway']]],
         paint: { 'line-color': '#303238', 'line-width': ['interpolate', ['exponential', 1.5], ['zoom'], 10, 1, 15, 12] } },
-      label('countries', ['==', ['get', 'class'], 'country'], ['interpolate', ['linear'], ['zoom'], 1, 10, 5, 14], '#8b8e96', { maxzoom: 7, layout: { 'text-transform': 'uppercase', 'text-letter-spacing': 0.18 } }),
+      label('countries', ['all', ['==', ['get', 'class'], 'country'], ['!=', ['get', 'iso_a2'], 'PS']], ['interpolate', ['linear'], ['zoom'], 1, 10, 5, 14], '#8b8e96', { maxzoom: 7, layout: { 'text-transform': 'uppercase', 'text-letter-spacing': 0.18 } }),
       label('cities', ['==', ['get', 'class'], 'city'], ['interpolate', ['linear'], ['zoom'], 3, 11, 10, 15], '#c9cbd1', { minzoom: 3 }),
       label('towns', ['in', ['get', 'class'], ['literal', ['town', 'suburb']]], 12, '#9a9da5', { minzoom: 10 }),
     ],
