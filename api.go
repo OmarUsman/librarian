@@ -42,6 +42,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /api/files/update", a.hUpdateFiles)
 	mux.HandleFunc("GET /api/tracks", a.hTracks)
 	mux.HandleFunc("GET /api/autotag", a.hTagStatus)
+	mux.HandleFunc("GET /api/similar", a.hSimilar)
 	mux.HandleFunc("POST /api/autotag", a.hAutoTag)
 	mux.HandleFunc("POST /api/tracks", a.hAddTracks)
 	mux.HandleFunc("POST /api/tracks/delete", a.hDeleteTrack)
@@ -341,7 +342,7 @@ func (a *App) hImport(w http.ResponseWriter, r *http.Request) {
 			}
 			go a.InferLocations()
 			if a.DB.Setting("autotag") == "1" && apiKey(a.AppDir) != "" {
-				if _, err := a.StartAutoTag(0); err != nil && !errors.Is(err, errBusy) {
+				if _, err := a.StartAutoTag(0, nil); err != nil && !errors.Is(err, errBusy) {
 					log.Println("auto-tag:", err)
 				}
 			}
@@ -481,6 +482,19 @@ func (a *App) touchChanged(ids []int64) {
 
 func (a *App) hTagStatus(w http.ResponseWriter, r *http.Request) { writeJSON(w, a.TagStatus()) }
 
+// GET /api/similar: groups of near-duplicate items, best copy first.
+func (a *App) hSimilar(w http.ResponseWriter, r *http.Request) {
+	groups, err := a.SimilarGroups(similarBits)
+	if err != nil {
+		httpErr(w, err, 500)
+		return
+	}
+	if groups == nil {
+		groups = [][]int64{}
+	}
+	writeJSON(w, groups)
+}
+
 // POST /api/autotag {start: true, limit} starts tagging; {auto: bool} sets "tag new imports".
 func (a *App) hAutoTag(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -489,6 +503,7 @@ func (a *App) hAutoTag(w http.ResponseWriter, r *http.Request) {
 		Auto   *bool   `json:"auto"`
 		Model  *string `json:"model"`
 		Cancel bool    `json:"cancel"`
+		IDs    []int64 `json:"ids"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		httpErr(w, err, 400)
@@ -521,7 +536,7 @@ func (a *App) hAutoTag(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if req.Start {
-		if _, err := a.StartAutoTag(req.Limit); err != nil {
+		if _, err := a.StartAutoTag(req.Limit, req.IDs); err != nil {
 			code := 409
 			if errors.Is(err, errNoKey) {
 				code = 400

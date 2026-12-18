@@ -281,6 +281,7 @@ func (a *App) WarmThumbs() {
 	for i := 0; i < workers; i++ {
 		<-done
 	}
+	a.HashThumbs()
 }
 
 func fileExists(p string) bool {

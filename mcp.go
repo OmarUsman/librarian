@@ -169,6 +169,18 @@ var mcpTools = []map[string]any{
 		"annotations": readOnly,
 	},
 	{
+		"name": "find_similar",
+		"description": "Groups of near-duplicate photos or videos (bursts, edits, resized or re-encoded copies), found by comparing perceptual hashes of thumbnails. " +
+			"Each group lists the best copy first (most pixels, then largest file). Items in Trash are left out.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"limit": map[string]any{"type": "integer", "description": "Most groups to return, newest first. Default 30."},
+			},
+		},
+		"annotations": readOnly,
+	},
+	{
 		"name":        "list_tags",
 		"description": "All tags with how many items have each, and how many of those Claude added automatically.",
 		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
@@ -192,6 +204,8 @@ func (s *mcpServer) call(name string, args map[string]any) (any, error) {
 		return s.item(args)
 	case "list_tags":
 		return s.tags()
+	case "find_similar":
+		return s.similar(args)
 	case "list_smart_folders":
 		return s.rows(`SELECT id, name, rules FROM smart_folders ORDER BY name`)
 	}
@@ -412,4 +426,42 @@ func (s *mcpServer) tags() (any, error) {
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i]["items"].(int64) > list[j]["items"].(int64) })
 	return list, nil
+}
+
+func (s *mcpServer) similar(args map[string]any) (any, error) {
+	groups, err := similarGroups(s.db, similarBits)
+	if err != nil {
+		return nil, err
+	}
+	limit := 30
+	if v, ok := args["limit"].(float64); ok && v > 0 {
+		limit = int(v)
+	}
+	total := len(groups)
+	if len(groups) > limit {
+		groups = groups[:limit]
+	}
+	out := []map[string]any{}
+	for _, g := range groups {
+		ids := make([]string, len(g))
+		for i, id := range g {
+			ids[i] = fmt.Sprint(id)
+		}
+		items, err := s.items(`WHERE f.id IN (` + strings.Join(ids, ",") + `)`)
+		if err != nil {
+			return nil, err
+		}
+		byID := map[int64]map[string]any{}
+		for _, it := range items {
+			byID[it["id"].(int64)] = it
+		}
+		ordered := make([]map[string]any, 0, len(g))
+		for _, id := range g {
+			if it := byID[id]; it != nil {
+				ordered = append(ordered, it)
+			}
+		}
+		out = append(out, map[string]any{"best": g[0], "items": ordered})
+	}
+	return map[string]any{"total_groups": total, "groups": out}, nil
 }

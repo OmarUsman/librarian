@@ -64,6 +64,7 @@ var migrations = []string{
 	`UPDATE files SET meta='' WHERE meta LIKE '{"make":"Sony","fps"%'`, // re-read Sony clips read before the model was found
 	`ALTER TABLE files ADD COLUMN tagged INTEGER NOT NULL DEFAULT 0`,   // unix time Claude tagged it; negative: Claude declined
 	`ALTER TABLE file_tags ADD COLUMN auto INTEGER NOT NULL DEFAULT 0`, // 1: added by auto-tagging, not by hand
+	`ALTER TABLE files ADD COLUMN phash INTEGER`,                       // perceptual hash of the thumbnail (phash.go)
 }
 
 type DB struct{ db *sql.DB }
@@ -672,12 +673,34 @@ func (d *DB) addAutoTags(id int64, names []string) error {
 		return err
 	}
 	defer tx.Rollback()
+	// a new answer replaces Claude's earlier tags; tags you kept (auto = 0) stay
+	var old []int64
+	rows, err := tx.Query(`SELECT tag_id FROM file_tags WHERE file_id = ? AND auto = 1`, id)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var t int64
+		if rows.Scan(&t) == nil {
+			old = append(old, t)
+		}
+	}
+	rows.Close()
+	if _, err := tx.Exec(`DELETE FROM file_tags WHERE file_id = ? AND auto = 1`, id); err != nil {
+		return err
+	}
 	for _, name := range names {
 		tid, err := ensureTag(tx, name, "tag")
 		if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO file_tags(file_id, tag_id, auto) VALUES(?, ?, 1)`, id, tid); err != nil {
+			return err
+		}
+	}
+	// a tag Claude dropped that no item has any more goes away
+	for _, t := range old {
+		if _, err := tx.Exec(`DELETE FROM tags WHERE id = ? AND kind = 'tag' AND NOT EXISTS (SELECT 1 FROM file_tags WHERE tag_id = ?)`, t, t); err != nil {
 			return err
 		}
 	}

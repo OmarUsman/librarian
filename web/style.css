@@ -176,7 +176,7 @@ input[type=range] { accent-color: var(--accent); }
 .month-head h2 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: -0.3px; }
 .month-head .meta { color: var(--sub); }
 .sel-month { margin-left: auto; align-self: center; border: 0; background: rgba(255, 255, 255, 0.07); color: var(--accent); font: inherit; font-weight: 500; padding: 3px 10px; border-radius: 999px; opacity: 0; transition: opacity 0.12s; }
-.month:hover .sel-month, .sel-month:focus-visible, .sel-month.on { opacity: 1; }
+.month-head:hover .sel-month, .sel-month:focus-visible, .sel-month.on { opacity: 1; }
 .sel-month:hover { background: rgba(255, 255, 255, 0.12); }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr)); gap: 3px; }
 .tile { aspect-ratio: 1; position: relative; background: #2a2a2d; }
@@ -502,3 +502,4 @@ button.path:hover:not(:disabled) { background: rgba(255, 255, 255, 0.09); }
 .chip.auto { background: transparent; border: 1px dashed rgba(255, 255, 255, 0.22); }
 .chip.auto::before { content: "✦"; color: var(--accent); margin-right: 4px; font-size: 10px; }
 .form label.check { display: flex; align-items: center; gap: 7px; text-align: left; color: var(--text); }
+.tile .best { position: absolute; left: 6px; bottom: 6px; padding: 1px 6px; border-radius: 4px; font-size: 10.5px; font-weight: 600; background: var(--accent); color: #fff; pointer-events: none; }

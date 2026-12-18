@@ -95,6 +95,8 @@ const ICONS = {
   sliders: 'M4 7h10M18 7h2M4 17h4M12 17h8M14 5v4M8 15v4',
   newlib: 'M4 8h11v11H4zM8 4h12v11M17 17v5M14.5 19.5h5',
   reload: 'M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5',
+  // Lucide copy
+  similar: 'M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2',
 };
 function icon(name, size = 18, width = 1.8) {
   const rect = name === 'sidebar' || name === 'inspector';
@@ -223,7 +225,10 @@ S.tokens = [];
 S.open = new Set(JSON.parse(localStorage.getItem('openFolders') || '[""]'));
 
 async function load() {
-  const [files, tags, smart] = await Promise.all([api('/api/files'), api('/api/tags'), api('/api/smart')]);
+  const [files, tags, smart, similar] = await Promise.all([api('/api/files'), api('/api/tags'), api('/api/smart'), api('/api/similar').catch(() => [])]);
+  // near-duplicates: id -> [group, rank]; rank 0 is the best copy
+  S.similar = new Map();
+  similar.forEach((g, gi) => g.forEach((id, rank) => S.similar.set(id, [gi, rank])));
   S.files = files;
   S.byId = new Map(files.map(f => [f.id, f]));
   S.tags = new Map(tags.map(t => [t.id, t]));
@@ -256,6 +261,8 @@ const VIEWS = {
   // Recents is a history: items you opened or changed by hand. Imports alone don't count.
   recent: { title: 'Recents', icon: 'clock', test: f => !f.x && lastUsed(f) > 0 },
   places: { title: 'Places', icon: 'map', test: f => !f.x && hasLocation(f) },
+  // groups of near-duplicates (perceptual hash), best copy first
+  similar: { title: 'Similar', icon: 'similar', test: f => !f.x && S.similar?.has(f.id) },
   tags: { title: 'Tags', icon: 'tag', test: () => false },
   trash: { title: 'Trash', icon: 'trash', test: f => !!f.x },
 };
@@ -313,6 +320,7 @@ function matches(f) {
 function compare(a, b) {
   if (S.view.type === 'trash') return b.x - a.x;
   if (S.view.type === 'recent') return lastUsed(b) - lastUsed(a);
+  if (S.view.type === 'similar') { const x = S.similar.get(a.id), y = S.similar.get(b.id); return x[0] - y[0] || x[1] - y[1]; }
   const r = (a.d || '').localeCompare(b.d || '') || (a.tk || '').localeCompare(b.tk || '') || a.n.localeCompare(b.n);
   return S.asc ? r : -r;
 }
@@ -362,6 +370,7 @@ function renderNav() {
   kids.push(item({ type: 'all', id: null }, 'All', count(VIEWS.all.test), ico('all')));
   kids.push(item({ type: 'places', id: null }, 'Places', count(VIEWS.places.test), ico('map')));
   kids.push(item({ type: 'recent', id: null }, 'Recents', count(VIEWS.recent.test), ico('clock')));
+  kids.push(item({ type: 'similar', id: null }, 'Similar', count(VIEWS.similar.test), ico('similar')));
   kids.push(item({ type: 'tags', id: null }, 'Tags', S.tags.size, ico('tag')));
   const trashEl = item({ type: 'trash', id: null }, 'Trash', count(VIEWS.trash.test), ico('trash'));
   trashEl.addEventListener('contextmenu', guarded(async e => {
@@ -735,7 +744,7 @@ function renderGrid(keepScroll) {
   S.order = list.map(f => f.id);
   const groups = new Map();
   for (const f of list) {
-    const k = S.view.type === 'recent' ? recentBucket(lastUsed(f)) : f.d ? f.d.slice(0, 7) : 'undated';
+    const k = S.view.type === 'recent' ? recentBucket(lastUsed(f)) : S.view.type === 'similar' ? 'g' + S.similar.get(f.id)[0] : f.d ? f.d.slice(0, 7) : 'undated';
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(f);
   }
@@ -745,12 +754,19 @@ function renderGrid(keepScroll) {
     const photos = fs.filter(f => f.k === 'photo').length, videos = fs.length - photos;
     const meta = [photos && plural(photos, 'photo'), videos && plural(videos, 'video')].filter(Boolean).join(' · ');
     const tiles = h('div', { class: 'tiles' });
-    for (const f of fs) tiles.append(tile(f));
+    const sim = S.view.type === 'similar';
+    fs.forEach((f, i) => {
+      const t = tile(f);
+      if (sim && i === 0 && S.similar.get(f.id)[1] === 0) t.append(h('span', { class: 'best', text: 'Best', title: 'Most pixels, then largest file' }));
+      tiles.append(t);
+    });
     const ids = fs.map(f => f.id);
-    frag.append(h('section', { class: 'month', 'data-month': k },
-      h('div', { class: 'month-head' }, h('h2', { text: S.view.type === 'recent' ? k : monthTitle(k) }), h('span', { class: 'meta', text: meta }),
-        h('button', { class: 'sel-month', text: 'Select', title: 'Select everything in this month (⌘-click to add to the selection)', onclick: e => selectGroup(ids, e) })),
-      tiles));
+    const head = sim
+      ? [h('h2', { text: fs[0].d ? fmtLong(fs[0]) : 'Undated' }), h('span', { class: 'meta', text: `${fs.length} similar ${fs[0].k === 'photo' ? 'photos' : 'videos'}` }),
+        h('button', { class: 'sel-month', text: 'Select Extras', title: 'Select all but the best copy, then press Delete to move them to Trash (⌘-click to add to the selection)', onclick: e => selectGroup(ids.slice(1), e) })]
+      : [h('h2', { text: S.view.type === 'recent' ? k : monthTitle(k) }), h('span', { class: 'meta', text: meta }),
+        h('button', { class: 'sel-month', text: 'Select', title: 'Select everything in this month (⌘-click to add to the selection)', onclick: e => selectGroup(ids, e) })];
+    frag.append(h('section', { class: 'month' + (sim ? ' sim' : ''), 'data-month': k }, h('div', { class: 'month-head' }, ...head), tiles));
   }
   grid.replaceChildren();
   if (S.view.type === 'trash' && list.length) {
@@ -760,7 +776,7 @@ function renderGrid(keepScroll) {
   }
   if (!list.length) {
     grid.append(S.files.length
-      ? h('div', { class: 'empty' }, h('h3', { text: S.q ? 'No Results' : S.view.type === 'trash' ? 'Trash Is Empty' : S.view.type === 'recent' ? 'No Recent Items' : 'Nothing Here' }), S.q ? `Nothing matches “${$('#search').value}”.` : S.view.type === 'trash' ? 'Items you move to Trash show here until you empty it.' : S.view.type === 'recent' ? 'Photos and videos you open, tag or caption show here, newest first. Imports don’t count.' : 'There are no items in this view.')
+      ? h('div', { class: 'empty' }, h('h3', { text: S.q ? 'No Results' : S.view.type === 'trash' ? 'Trash Is Empty' : S.view.type === 'recent' ? 'No Recent Items' : S.view.type === 'similar' ? 'No Near-Duplicates' : 'Nothing Here' }), S.q ? `Nothing matches “${$('#search').value}”.` : S.view.type === 'trash' ? 'Items you move to Trash show here until you empty it.' : S.view.type === 'recent' ? 'Photos and videos you open, tag or caption show here, newest first. Imports don’t count.' : S.view.type === 'similar' ? 'Photos and videos that look almost the same (bursts, edits, copies) show here in groups.' : 'There are no items in this view.')
       : h('div', { class: 'empty' }, h('h3', { text: 'Your Library Is Empty' }), 'Click + at the top of the sidebar to import photos and videos.'));
   }
   grid.append(frag);
@@ -1119,9 +1135,10 @@ function syncSel() {
   for (const sec of $$('#grid section.month')) {
     const b = sec.querySelector('.sel-month');
     if (!b) continue;
-    const ts = sec.querySelectorAll('.tile');
-    const all = ts.length > 0 && [...ts].every(t => S.sel.has(+t.dataset.id));
-    b.textContent = all ? 'Deselect' : 'Select';
+    const sim = sec.classList.contains('sim');
+    const ts = [...sec.querySelectorAll('.tile')].slice(sim ? 1 : 0);
+    const all = ts.length > 0 && ts.every(t => S.sel.has(+t.dataset.id));
+    b.textContent = all ? 'Deselect' : sim ? 'Select Extras' : 'Select';
     b.classList.toggle('on', all);
   }
   renderToolbar();
@@ -1200,6 +1217,7 @@ const itemMenu = guarded(async (e, id) => {
     { id: 'reveal', label: NATIVE || S.config.platform === 'darwin' ? 'Show in Finder' : 'Show in Folder' },
     { sep: true },
     { id: 'tags', label: 'Add Tags…', key: 't' },
+    { id: 'retag', label: files.some(f => f.at?.length) ? 'Re-Tag with Claude' : 'Tag with Claude' },
     { sep: true },
     { id: 'copy', label: many ? 'Copy Paths' : 'Copy Path', key: 'c', mods: 'cmd+alt' },
     { sep: true },
@@ -1209,6 +1227,10 @@ const itemMenu = guarded(async (e, id) => {
   if (choice === 'open') openViewer(id);
   else if (choice === 'reveal') reveal(ids[0]);
   else if (choice === 'tags') focusTagInput();
+  else if (choice === 'retag') {
+    await api('/api/autotag', { start: true, ids });
+    toast(many ? `Claude is tagging ${plural(ids.length, 'item')}` : 'Claude is tagging this item');
+  }
   else if (choice === 'copy') {
     const sep = S.config.platform === 'windows' ? '\\' : '/';
     const text = files.map(f => S.config.library + sep + f.p.split('/').join(sep)).join('\n');

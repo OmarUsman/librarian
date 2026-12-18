@@ -61,6 +61,7 @@ Librarian import --library /Volumes/MyDrive/library --source ../ingest --tags 20
 Librarian zones                                       # show camera files whose time zone would change; "zones apply" saves it
 Librarian autotag 100                                 # tag up to 100 untagged items with Claude (0 or nothing = all)
 Librarian tagcompare 10                               # try Opus and Haiku on 10 items and compare tags and cost (saves nothing)
+Librarian similar                                     # list groups of near-duplicates
 Librarian mcp --library /Volumes/MyDrive/library      # read-only MCP server for AI assistants (see below)
 ```
 
@@ -109,10 +110,15 @@ Plain text matches file names, folders, tags, captions and month names.
 - **What is sent:** each photo's grid thumbnail, plus its date, camera and place. For a video, one picture of up to six frames: Librarian checks a tiny frame every 5 seconds and keeps only the ones that look different, so a long static shot costs one frame and a busy clip gets its distinct scenes. Your files are never changed or uploaded.
 - **Cost:** about half a cent an item on Claude Opus 5.5, or a fiftieth of a cent on Claude Haiku 5.5 (pick in the sheet). Runs of more than 25 items use the half-price Batch API and usually finish within an hour. You can quit Librarian meanwhile; it picks up the results when it next opens the library.
 - **Tags Claude adds** show with a ✦ and a dashed outline. Click one to keep it as your own, or × to remove it. Tick **Tag new imports automatically** to tag each import as it lands.
+- **Re-Tag with Claude** (right-click a selection) asks again; the new answer replaces Claude's earlier tags but keeps the ones you kept.
+
+### Near-duplicates
+
+**Similar** in the sidebar groups photos and videos that look almost the same: bursts, edits, resized or re-encoded copies. Librarian compares a perceptual hash of each thumbnail, all on your computer. The best copy (most pixels, then largest file) comes first, marked **Best**. **Select Extras** selects the rest of a group; press ⌘⌫ to move them to Trash. Exact copies never get this far: import skips files it already has.
 
 ### MCP server (read-only)
 
-`Librarian mcp` lets AI assistants that speak the [Model Context Protocol](https://modelcontextprotocol.io) search and describe your library: summary, search by text, tag, camera, date or location, item details, tags and smart folders. It opens the database read-only, and it has no tools that change anything. Make changes in the app.
+`Librarian mcp` lets AI assistants that speak the [Model Context Protocol](https://modelcontextprotocol.io) search and describe your library: summary, search by text, tag, camera, date or location, item details, near-duplicate groups, tags and smart folders. It opens the database read-only, and it has no tools that change anything. Make changes in the app.
 
 Claude Desktop (`claude_desktop_config.json`):
 

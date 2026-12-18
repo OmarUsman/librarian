@@ -26,6 +26,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -146,7 +147,7 @@ func main() {
 		if fl.NArg() > 0 {
 			fmt.Sscan(fl.Arg(0), &limit)
 		}
-		n, err := app.StartAutoTag(limit)
+		n, err := app.StartAutoTag(limit, nil)
 		if err != nil {
 			fail(err)
 		}
@@ -204,6 +205,28 @@ func main() {
 			o, h := results["claude-opus-5-5"][i], results["claude-haiku-5-5"][i]
 			fmt.Printf("\n%s\n  opus:  %s%v\n  haiku: %s%v\n", o.Name, strings.Join(o.Tags, ", "), errText(o.Err), strings.Join(h.Tags, ", "), errText(h.Err))
 		}
+		return
+	case "similar": // list near-duplicate groups: Librarian similar [bits]
+		app.HashThumbs()
+		n := similarBits
+		if fl.NArg() > 0 {
+			n, _ = strconv.Atoi(fl.Arg(0))
+		}
+		groups, err := app.SimilarGroups(n)
+		if err != nil {
+			fail(err)
+		}
+		items := 0
+		for _, g := range groups {
+			items += len(g)
+			var names []string
+			for _, id := range g {
+				f, _ := app.DB.GetFile(id)
+				names = append(names, f.Path)
+			}
+			fmt.Println(strings.Join(names, "  "))
+		}
+		fmt.Printf("%d groups, %d items (within %d bits)\n", len(groups), items, n)
 		return
 	case "sheet": // show which frames auto-tagging would send for videos: Librarian sheet a.mp4 ...
 		for _, p := range fl.Args() {

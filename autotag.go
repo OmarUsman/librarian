@@ -103,8 +103,9 @@ func (a *App) TagStatus() TagStatus {
 
 const tagPrompt = `You tag photos and videos in a personal travel and vlog library so they can be found by search later.
 
-For the image you get (a photo, or for a video one frame from each of its distinct scenes), return 3 to 10 tags:
-- what is in it: scenes, places, objects, food, activities, weather, time of day (e.g. "street", "night", "food", "airport", "beach", "skyline", "warehouse", "selfie", "group", "car")
+For the image you get (a photo, or for a video one frame from each of its distinct scenes), return 3 to 8 tags for what it is about, the way someone would search for it later:
+- the main subject and what is happening: the place or setting, the activity, the main things in focus (e.g. "street", "airport", "beach", "skyline", "warehouse", "food", "car", "selfie", "group", "night")
+- not things that merely happen to be in the frame: windows, walls, doors, floors, ceilings, lights, chairs, bags, poles, trees in the background, or a passer-by. Tag an object only if the shot is about it or it stands out (a shopping cart being pushed, a dish being eaten, a landmark)
 - the city and country if the location given makes them clear, or a well-known landmark you can actually see
 - "selfie", "group" or "portrait" when people are the subject; never names or guesses about who someone is
 - for screenshots, documents or receipts, say so ("screenshot", "document", "receipt")
@@ -165,7 +166,9 @@ func (a *App) tagPicture(f *FileRow) ([]byte, error) {
 
 // StartAutoTag sends every untagged item (up to limit; 0 means all) to Claude
 // in batches, then follows them in the background.
-func (a *App) StartAutoTag(limit int) (int, error) {
+// StartAutoTag tags untagged items (at most limit; 0 = all), or exactly the
+// given ids, tagged before or not; new tags then replace Claude's old ones.
+func (a *App) StartAutoTag(limit int, only []int64) (int, error) {
 	client, err := a.claude()
 	if err != nil {
 		return 0, err
@@ -182,6 +185,9 @@ func (a *App) StartAutoTag(limit int) (int, error) {
 		q += fmt.Sprintf(" LIMIT %d", limit)
 	}
 	ids, err := a.DB.ids(q)
+	if len(only) > 0 {
+		ids, err = only, nil
+	}
 	if err != nil || len(ids) == 0 {
 		a.Jobs.Finish("autotag", nil, err)
 		return 0, err
