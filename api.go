@@ -42,6 +42,10 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /api/smart/delete", a.hSmartDelete)
 	mux.HandleFunc("POST /api/files/update", a.hUpdateFiles)
 	mux.HandleFunc("POST /api/map", a.hMap)
+	mux.HandleFunc("GET /api/tracks", a.hTracks)
+	mux.HandleFunc("GET /tile/{z}/{x}/{y}", a.hTile)
+	mux.HandleFunc("POST /api/tracks", a.hAddTracks)
+	mux.HandleFunc("POST /api/tracks/delete", a.hDeleteTrack)
 	mux.HandleFunc("POST /api/opened", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID int64 `json:"id"`

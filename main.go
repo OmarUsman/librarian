@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -54,6 +55,7 @@ type App struct {
 	handler  http.Handler
 	stop     atomic.Bool  // set when the library is closing: background work stops early
 	onSource func(string) // called with the folder after an import
+	locMu    sync.Mutex   // one InferLocations at a time
 }
 
 var pauseOnExit bool
@@ -113,6 +115,19 @@ func main() {
 	defer app.DB.Close()
 
 	switch cmd {
+	case "gpx": // add GPS tracks: Librarian gpx day1.gpx day2.gpx
+		for _, p := range fl.Args() {
+			b, err := os.ReadFile(p)
+			if err != nil {
+				fail(err)
+			}
+			t, err := app.ImportTrack(filepath.Base(p), b)
+			if err != nil {
+				fail(err)
+			}
+			fmt.Printf("added %s: %d points, %s – %s\n", t.Name, t.Points, time.Unix(t.Start, 0).Format(time.DateTime), time.Unix(t.End, 0).Format(time.DateTime))
+		}
+		fmt.Println("located from tracks:", app.InferLocations())
 	case "describe": // print what Librarian reads from files; changes nothing
 		for _, p := range fl.Args() {
 			st, err := os.Stat(p)

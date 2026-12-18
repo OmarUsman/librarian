@@ -488,6 +488,72 @@ function renderSmart() {
   if (!E.id && !E.name) setTimeout(() => name.focus(), 0);
 }
 
+// ============ GPS tracks ============
+async function openTracks() {
+  if (S.imp || S.smartEdit) return;
+  S.trk = { list: await api('/api/tracks'), busy: false, note: '' };
+  $('#sheetShade').hidden = false;
+  $('#sheet').hidden = false;
+  renderTracks();
+}
+function closeTracks() {
+  if (!S.trk || S.trk.busy) return;
+  S.trk = null;
+  $('#sheet').hidden = true; $('#sheet').replaceChildren();
+  $('#sheetShade').hidden = true;
+}
+const fmtDay = sec => { const d = new Date(sec * 1000); return `${MONTHS[d.getMonth()].slice(0, 3)} ${d.getDate()}, ${d.getFullYear()}`; };
+const fmtClock = sec => new Date(sec * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+async function addTracks(body) {
+  const T = S.trk;
+  T.busy = true; T.note = 'Reading tracks…'; renderTracks();
+  try {
+    const r = await api('/api/tracks', body);
+    const errs = r.errors || [];
+    T.note = (r.added || []).length
+      ? `Added ${plural(r.added.length, 'track')}. ${plural(r.fromTracks, 'item')} now ${r.fromTracks === 1 ? 'has a location' : 'have locations'} from tracks.`
+      : '';
+    if (errs.length) T.note += (T.note ? ' ' : '') + errs.join(' ');
+    T.list = await api('/api/tracks');
+    await load();
+  } finally { T.busy = false; renderTracks(); }
+}
+function renderTracks() {
+  const T = S.trk;
+  if (!T) return;
+  const choose = guarded(async () => {
+    if (NATIVE) {
+      const paths = await nat({ cmd: 'pickFiles', extensions: ['gpx'], message: 'Choose GPX files recorded during your trip' });
+      if (paths && paths.length) await addTracks({ paths });
+    } else {
+      const inp = h('input', { type: 'file', accept: '.gpx', multiple: true, hidden: true });
+      inp.addEventListener('change', guarded(async () => {
+        const files = await Promise.all([...inp.files].map(async f => ({ name: f.name, data: await f.text() })));
+        if (files.length) await addTracks({ files });
+      }));
+      inp.click();
+    }
+  });
+  const remove = t => guarded(async () => {
+    T.busy = true; renderTracks();
+    try { await api('/api/tracks/delete', { id: t.id }); T.list = await api('/api/tracks'); T.note = `Removed ${t.name}.`; await load(); }
+    finally { T.busy = false; renderTracks(); }
+  });
+  const rows = T.list.length
+    ? h('div', { class: 'track-list' }, T.list.map(t => h('div', { class: 'track' },
+        h('span', { class: 'sp-ico', html: icon('map', 15, 1.8) }),
+        h('div', { class: 'track-text' }, h('div', { class: 'track-name', text: t.name }),
+          h('div', { class: 'track-sub', text: `${fmtDay(t.start)}, ${fmtClock(t.start)} – ${fmtDay(t.end) === fmtDay(t.start) ? '' : fmtDay(t.end) + ', '}${fmtClock(t.end)} · ${t.points.toLocaleString()} points` })),
+        h('button', { class: 'btn small', text: 'Remove', disabled: T.busy, onclick: remove(t) }))))
+    : h('div', { class: 'summary' }, h('span', { class: 'lbl', text: 'No tracks yet.' }));
+  $('#sheet').replaceChildren(...[
+    h('div', {}, h('h2', { text: 'GPS Tracks' }), h('p', { text: 'Record a GPX track on your phone while you shoot. Photos and videos without GPS get their location from the track at the moment they were taken. Your files aren’t changed.' })),
+    rows,
+    T.note ? h('div', { class: 'lbl', text: T.note }) : null,
+    h('div', { class: 'sheet-buttons' }, h('button', { class: 'btn', text: 'Done', disabled: T.busy, onclick: closeTracks }),
+      h('button', { class: 'btn primary', text: 'Import GPX…', disabled: T.busy, onclick: choose }))].filter(Boolean));
+}
+
 function renderFoot() {
   const foot = $('#sideFoot');
   const kids = [];
@@ -921,11 +987,11 @@ function renderInspector() {
     // location
     const approx = md.lat == null && md.alat != null;
     if (md.lat != null || approx) {
-      const coord = fmtCoord(approx ? md.alat : md.lat, approx ? md.alon : md.lon);
+      const coord = fmtCoord(approx ? md.alat : md.lat, approx ? md.alon : md.lon, approx && md.asrc !== 'track' ? 3 : 4);
       kids.push(infoCard('Location', approx
-        ? [['Coordinates', `≈ ${coord}`], ['Source', `${md.afrom}, ${fmtGap(md.agap)}`]]
+        ? [['Coordinates', md.asrc === 'track' ? coord : `≈ ${coord}`], ['Source', md.asrc === 'track' ? `GPS track ${md.afrom}` : `${md.afrom}, ${fmtGap(md.agap)}`]]
         : [['Coordinates', coord], ['Altitude', md.alt != null ? `${Math.round(md.alt)} m` : '']],
-        h('div', { class: 'row' }, h('button', { class: 'btn small', text: S.config.platform === 'darwin' ? 'Show in Maps' : 'Show on Map', onclick: guarded(() => api('/api/map', { id: one.id })) }))));
+        h('div', { class: 'row map-row' }, mapView(approx ? md.alat : md.lat, approx ? md.alon : md.lon, guarded(() => api('/api/map', { id: one.id }))))));
     }
     // file
     const video = one.k === 'video' ? [codecName(one.vc), md.bits && `${md.bits}-bit`, md.color].filter(Boolean).join(' · ') : '';
@@ -948,7 +1014,28 @@ function renderInspector() {
   }
   box.replaceChildren(...kids);
 }
-const fmtCoord = (lat, lon) => `${Math.abs(lat).toFixed(4)}° ${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(4)}° ${lon >= 0 ? 'E' : 'W'}`;
+const fmtCoord = (lat, lon, d = 4) => `${Math.abs(lat).toFixed(d)}° ${lat >= 0 ? 'N' : 'S'}, ${Math.abs(lon).toFixed(d)}° ${lon >= 0 ? 'E' : 'W'}`;
+// A small map of OpenStreetMap tiles (served and cached by Librarian), centred on lat/lon.
+function mapView(lat, lon, onclick) {
+  const z = 14, W = 256, H = 150, T = 256;
+  const n = 2 ** z;
+  const px = ((lon + 180) / 360) * n * T;
+  const r = (lat * Math.PI) / 180;
+  const py = ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n * T;
+  const left = px - W / 2, top = py - H / 2;
+  const tiles = [];
+  for (let ty = Math.floor(top / T); ty <= Math.floor((top + H) / T); ty++) {
+    for (let tx = Math.floor(left / T); tx <= Math.floor((left + W) / T); tx++) {
+      if (ty < 0 || ty >= n) continue;
+      const x = ((tx % n) + n) % n;
+      tiles.push(h('img', { src: `/tile/${z}/${x}/${ty}`, alt: '', draggable: 'false',
+        style: `left:${Math.round(tx * T - left)}px;top:${Math.round(ty * T - top)}px` }));
+    }
+  }
+  return h('div', { class: 'map', role: 'button', title: 'Show in Maps', onclick },
+    h('div', { class: 'map-tiles' }, tiles), h('span', { class: 'map-pin' }),
+    h('span', { class: 'map-credit', text: '© OpenStreetMap' }));
+}
 const fmtGap = sec => (sec < 60 ? 'same minute' : `${Math.round(sec / 60)} min apart`);
 const CODECS = { hevc: 'HEVC', h264: 'H.264', av1: 'AV1', vp9: 'VP9', prores: 'ProRes', aac: 'AAC', mp3: 'MP3', opus: 'Opus', ac3: 'Dolby Digital', eac3: 'Dolby Digital+', alac: 'Apple Lossless', flac: 'FLAC' };
 const codecName = c => (!c ? '' : c.startsWith('pcm_') ? 'PCM' : CODECS[c] || c.toUpperCase());
@@ -1527,7 +1614,12 @@ function wire() {
   $('#btnInspector').innerHTML = icon('inspector');
   $('#btnInspector').addEventListener('click', () => toggleInspector());
   $('#btnAdd').innerHTML = icon('plus', 19, 1.7);
-  $('#btnAdd').addEventListener('click', () => openImport());
+  $('#btnAdd').addEventListener('click', async e => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const id = await popupMenu([{ id: 'media', label: 'Import Photos & Videos…' }, { id: 'tracks', label: 'GPS Tracks…' }], r.left, r.bottom + 4);
+    if (id === 'media') openImport();
+    else if (id === 'tracks') openTracks();
+  });
   $('#btnView').innerHTML = icon('sort');
   $('#btnView').title = 'Sort';
   $('#zoomSmall').innerHTML = icon('image', 12, 2);

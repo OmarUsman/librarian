@@ -208,8 +208,8 @@ input[type=range] { accent-color: var(--accent); }
 .card .row { display: flex; align-items: center; min-height: 34px; gap: 8px; border-bottom: 1px solid var(--line); }
 .card .row:last-child { border-bottom: 0; }
 .card .row.col { flex-direction: column; align-items: stretch; padding: 9px 0; gap: 7px; }
-.card .k { color: var(--sub); flex: 1; }
-.card .v { text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; }
+.card .k { color: var(--sub); flex: none; }
+.card .v { flex: 1; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card.info .row { min-height: 30px; }
 .chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
 .chip { display: inline-flex; align-items: center; gap: 3px; padding: 2px 8px; border-radius: 5px; background: var(--accent-soft); }
@@ -418,3 +418,20 @@ input[type=range] { accent-color: var(--accent); }
 /* ---- info panel card titles ---- */
 .card-title { font-size: 11px; font-weight: 600; color: var(--sub); padding: 9px 0 3px; }
 .btn.small { height: 24px; padding: 0 10px; font-size: 12px; }
+
+/* ---- map in the Location card ---- */
+.card .row.map-row { padding: 8px 0 10px; }
+.map { position: relative; width: 100%; height: 150px; border-radius: 8px; overflow: hidden; background: #1b1c1f; cursor: pointer; }
+.map-tiles { position: absolute; left: 50%; top: 0; width: 256px; height: 150px; margin-left: -128px; }
+.map-tiles img { position: absolute; width: 256px; height: 256px; user-select: none; filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9) saturate(0.6); }
+.map-pin { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--accent); border: 2.5px solid #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.5); }
+.map-credit { position: absolute; right: 4px; bottom: 3px; font-size: 9px; color: rgba(255, 255, 255, 0.55); text-shadow: 0 1px 2px #000; }
+.map:hover .map-pin { transform: scale(1.15); }
+
+/* ---- GPS tracks dialog ---- */
+.track-list { display: flex; flex-direction: column; border-radius: 10px; background: rgba(255, 255, 255, 0.05); max-height: 260px; overflow: auto; }
+.track { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.track:last-child { border-bottom: 0; }
+.track-text { flex: 1; min-width: 0; }
+.track-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track-sub { color: var(--sub); font-size: 11.5px; }

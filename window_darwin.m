@@ -206,6 +206,27 @@ static NSString *accentScript(void) {
 		[p beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) {
 			reply(r == NSModalResponseOK ? p.URL.path : nil, nil);
 		}];
+	} else if ([cmd isEqual:@"pickFiles"]) {
+		NSOpenPanel *p = [NSOpenPanel openPanel];
+		p.canChooseDirectories = NO;
+		p.canChooseFiles = YES;
+		p.allowsMultipleSelection = YES;
+		p.prompt = @"Import";
+		NSString *msg = m[@"message"];
+		if ([msg isKindOfClass:[NSString class]]) p.message = msg;
+		NSArray *ext = m[@"extensions"];
+		if ([ext isKindOfClass:[NSArray class]] && ext.count) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+			p.allowedFileTypes = ext;
+#pragma clang diagnostic pop
+		}
+		[p beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) {
+			if (r != NSModalResponseOK) { reply(nil, nil); return; }
+			NSMutableArray *paths = [NSMutableArray array];
+			for (NSURL *u in p.URLs) [paths addObject:u.path];
+			reply(paths, nil);
+		}];
 	} else {
 		reply(nil, @"unknown command");
 	}

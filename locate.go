@@ -54,14 +54,22 @@ func nearest(list []located, at int64) (located, int64, bool) {
 	return best, gap, found
 }
 
-// InferLocations gives files without GPS the location of the nearest shot that
-// has GPS, if one was taken within maxLocationGap. Only Librarian's database is
-// changed, never the files. Run again after imports, since new shots can be closer.
-func (a *App) InferLocations() {
+// InferLocations gives files without GPS a location: from a GPS track when one
+// covers the capture time, else from the nearest shot with GPS taken within
+// maxLocationGap. Only Librarian's database is changed, never the files. Run
+// again after imports, since new shots or tracks can be closer. Returns how many
+// files got their location from a track.
+func (a *App) InferLocations() int {
+	a.locMu.Lock()
+	defer a.locMu.Unlock()
+	track, err := a.DB.trackPoints()
+	if err != nil {
+		log.Println("locations:", err)
+	}
 	rows, err := a.DB.db.Query(`SELECT id, name, taken, meta FROM files WHERE meta != '' AND kind IN ('photo','video')`)
 	if err != nil {
 		log.Println("locations:", err)
-		return
+		return 0
 	}
 	type item struct {
 		id          int64
@@ -71,6 +79,7 @@ func (a *App) InferLocations() {
 	}
 	var items []*item
 	var byInstant, byWall []located
+	var offsets []located // Apple shots: wall clock (at) and their real UTC offset (lat)
 	for rows.Next() {
 		it := &item{}
 		if err := rows.Scan(&it.id, &it.name, &it.taken, &it.raw); err != nil {
@@ -93,16 +102,46 @@ func (a *App) InferLocations() {
 		l.at = wall(t)
 		byWall = append(byWall, l)
 	}
+	for _, it := range items {
+		if it.meta.Make != "Apple" {
+			continue
+		}
+		if t, zoned, ok := parseTaken(it.taken); ok && zoned {
+			_, off := t.Zone()
+			offsets = append(offsets, located{at: wall(t), lat: float64(off)})
+		}
+	}
 	rows.Close()
 	sort.Slice(byInstant, func(i, j int) bool { return byInstant[i].at < byInstant[j].at })
 	sort.Slice(byWall, func(i, j int) bool { return byWall[i].at < byWall[j].at })
+	sort.Slice(offsets, func(i, j int) bool { return offsets[i].at < offsets[j].at })
+	// instant turns a time without an offset (camera wall clock) into unix time,
+	// using the offset of the nearest iPhone shot, else this computer's zone.
+	instant := func(t time.Time) int64 {
+		if o, gap, ok := nearest(offsets, t.Unix()); ok && gap <= 36*3600 {
+			return t.Unix() - int64(o.lat)
+		}
+		lt := time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), t.Second(), 0, time.Local)
+		return lt.Unix()
+	}
+	fromTracks := 0
 
 	changed := 0
 	for _, it := range items {
 		m := it.meta
-		m.ALat, m.ALon, m.AGap, m.AFrom = nil, nil, 0, ""
+		m.ALat, m.ALon, m.AGap, m.AFrom, m.ASrc = nil, nil, 0, "", ""
 		if m.Lat == nil {
 			if t, zoned, ok := parseTaken(it.taken); ok {
+				at := t.Unix()
+				if !zoned {
+					at = instant(t)
+				}
+				if p, gap, found := onTrack(track, at); found {
+					lat, lon := p.lat, p.lon
+					m.ALat, m.ALon, m.AGap, m.AFrom, m.ASrc = &lat, &lon, int(gap), p.name, "track"
+					fromTracks++
+					goto save
+				}
 				var src located
 				var gap int64
 				var found bool
@@ -113,10 +152,11 @@ func (a *App) InferLocations() {
 				}
 				if found && gap <= int64(maxLocationGap/time.Second) {
 					lat, lon := src.lat, src.lon
-					m.ALat, m.ALon, m.AGap, m.AFrom = &lat, &lon, int(gap), src.name
+					m.ALat, m.ALon, m.AGap, m.AFrom, m.ASrc = &lat, &lon, int(gap), src.name, "shot"
 				}
 			}
 		}
+	save:
 		b, err := json.Marshal(m)
 		if err != nil || string(b) == it.raw {
 			continue
@@ -130,4 +170,5 @@ func (a *App) InferLocations() {
 	if changed > 0 {
 		log.Printf("locations: updated %d files", changed)
 	}
+	return fromTracks
 }

@@ -300,6 +300,7 @@ func (h *Host) routes(web http.Handler) http.Handler {
 	mux.Handle("/thumb/", lib)
 	mux.Handle("/media/", lib)
 	mux.Handle("/preview/", lib)
+	mux.Handle("/tile/", lib)
 	return guard(mux)
 }
 

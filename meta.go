@@ -35,7 +35,8 @@ type Meta struct {
 	ALat  *float64 `json:"alat,omitempty"`
 	ALon  *float64 `json:"alon,omitempty"`
 	AGap  int      `json:"agap,omitempty"`  // seconds between the two shots
-	AFrom string   `json:"afrom,omitempty"` // file name it came from
+	AFrom string   `json:"afrom,omitempty"` // file or track name it came from
+	ASrc  string   `json:"asrc,omitempty"`  // "track" or "shot"
 }
 
 func round(v float64, places int) float64 {
