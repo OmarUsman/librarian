@@ -181,7 +181,10 @@ const RECENT_MS = 30 * 864e5;
 const thumbURL = f => `/thumb/${f.id}?v=${f.m}&c=${S.config.cache}`;
 const dirOf = p => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
 function hay(f) {
-  if (!f._h) f._h = [f.n, f.p, f.d, f.no, ...tagsOf(f).map(t => t.name)].join(' ').toLowerCase();
+  if (!f._h) {
+    const month = f.d ? MONTHS[+f.d.slice(5, 7) - 1] : '';
+    f._h = [f.n, f.p, f.d, month && `${month} ${f.d.slice(0, 4)} ${month.slice(0, 3)}`, f.no, ...tagsOf(f).map(t => t.name)].join(' ').toLowerCase();
+  }
   return f._h;
 }
 S.smart = [];
@@ -529,7 +532,6 @@ function renderTagOverview() {
     ? h('section', {}, h('div', { class: 'month-head' }, h('h2', { text: 'Tags' }), h('span', { class: 'meta', text: plural(tags.length, 'tag') })), h('div', { class: 'tag-grid' }, cards))
     : h('div', { class: 'empty' }, h('h3', { text: q ? 'No Results' : 'No Tags Yet' }), q ? `No tag matches “${$('#search').value}”.` : 'Select items and press T to tag them.'));
   grid.scrollTop = 0;
-  renderScrubber();
 }
 function renderGrid(keepScroll) {
   if (S.view.type === 'tags') return renderTagOverview();
@@ -568,7 +570,6 @@ function renderGrid(keepScroll) {
   grid.scrollTop = 0;
   const target = anchor && $(`#grid .tile[data-id="${anchor.id}"]`);
   if (target) grid.scrollTop = target.getBoundingClientRect().top - grid.getBoundingClientRect().top - anchor.offset;
-  renderScrubber();
 }
 function tile(f) {
   const el = h('div', { class: 'tile' + (S.sel.has(f.id) ? ' sel' : ''), 'data-id': f.id, 'data-ext': ext(f.n).toUpperCase(), title: f.n });
@@ -580,49 +581,6 @@ function tile(f) {
   if (f.r) el.append(h('span', { class: 'stars', text: '★'.repeat(f.r) }));
   return el;
 }
-function renderScrubber() {
-  const sc = $('#scrubber');
-  const keys = S.groups.filter(k => k !== 'undated');
-  const max = Math.max(1, Math.floor((($('#gridWrap').clientHeight || 640) - 56) / 21));
-  const step = Math.max(1, Math.ceil((keys.length + 2) / max));
-  const kids = [];
-  let year = keys[0] && keys[0].slice(0, 4);
-  keys.forEach((k, i) => {
-    const y = k.slice(0, 4);
-    const label = y !== year ? y : MONTHS[+k.slice(5, 7) - 1].slice(0, 3).toUpperCase();
-    const newYear = y !== year;
-    year = y;
-    if (!newYear && i % step && i !== 0) return;
-    kids.push(h('button', { 'data-month': k, text: label, title: monthTitle(k), onclick: () => jumpTo(k) }));
-  });
-  sc.replaceChildren(...(keys.length > 1 ? kids : []));
-  syncScrubber();
-}
-function jumpTo(k) {
-  const sec = $(`#grid .month[data-month="${k}"]`);
-  if (sec) $('#grid').scrollTop = sec.offsetTop;
-}
-let scrubTimer = 0;
-function peekScrubber() {
-  const wrap = $('#gridWrap');
-  wrap.classList.add('scrub');
-  clearTimeout(scrubTimer);
-  scrubTimer = setTimeout(() => { if (!$('#scrubber').matches(':hover')) wrap.classList.remove('scrub'); }, 1200);
-}
-function syncScrubber() {
-  const grid = $('#grid');
-  let cur = null;
-  for (const sec of $$('#grid .month')) { if (sec.offsetTop <= grid.scrollTop + 60) cur = sec.dataset.month; else break; }
-  cur = cur || S.groups[0];
-  let lit = null;
-  for (const b of $$('#scrubber button')) { if (b.dataset.month <= cur === !S.asc || b.dataset.month === cur) lit = lit || b; }
-  const btns = $$('#scrubber button');
-  // light the last button at or before the current month in display order
-  let pick = null;
-  for (const b of btns) { const idx = S.groups.indexOf(b.dataset.month); if (idx <= S.groups.indexOf(cur)) pick = b; }
-  btns.forEach(b => b.classList.toggle('on', b === (pick || btns[0])));
-}
-
 // ============ selection ============
 function syncSel() {
   for (const t of $$('#grid .tile')) t.classList.toggle('sel', S.sel.has(+t.dataset.id));
@@ -1389,14 +1347,6 @@ function wire() {
   });
   grid.addEventListener('dblclick', e => { const t = e.target.closest('.tile'); if (t) openViewer(+t.dataset.id); });
   grid.addEventListener('contextmenu', e => { const t = e.target.closest('.tile'); if (t) itemMenu(e, +t.dataset.id); });
-  let raf = 0;
-  grid.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(() => { raf = 0; syncScrubber(); }); peekScrubber(); });
-  // The month scrubber stays hidden until you scroll or move the pointer to the grid's right edge.
-  const wrap = $('#gridWrap');
-  wrap.addEventListener('mousemove', e => { if (e.clientX > wrap.getBoundingClientRect().right - 64) peekScrubber(); });
-  $('#scrubber').addEventListener('mouseenter', () => { clearTimeout(scrubTimer); wrap.classList.add('scrub'); });
-  $('#scrubber').addEventListener('mouseleave', () => peekScrubber());
-  new ResizeObserver(() => renderScrubber()).observe($('#gridWrap'));
 
   document.addEventListener('keydown', onKey);
   // No browser context menu outside text fields.
