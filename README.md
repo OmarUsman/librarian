@@ -7,6 +7,7 @@ A small, portable photo and video library for an external drive. Put the app on 
 - Tags and notes stored in a SQLite database inside the library, not in folder names
 - Smart folders that fill themselves from rules (type, tags, dates, text)
 - Search and filter by type
+- Camera, lens, exposure, location (with a Show in Maps button), frame rate, bit depth and audio details in the info panel
 - HEIC photos and videos preview in the browser; formats a browser can't play (10-bit 4:2:2, PCM audio) get a one-time preview conversion
 - Import with duplicate detection (md5) and verified copies
 - Originals are never re-encoded, compressed or modified
@@ -51,6 +52,7 @@ Commands, from a terminal (on Mac the program is `Librarian.app/Contents/MacOS/L
 
 ```bash
 Librarian scan --library /Volumes/MyDrive/library     # pick up files added or moved on disk
+Librarian describe IMG_0001.HEIC                      # print the date and details Librarian reads from a file
 Librarian import --library /Volumes/MyDrive/library --source ../ingest --tz America/Toronto --dry-run
 Librarian import --library /Volumes/MyDrive/library --source ../ingest --tz Asia/Shanghai --tags 2026-china
 ```

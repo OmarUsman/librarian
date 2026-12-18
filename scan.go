@@ -1,13 +1,16 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -126,6 +129,7 @@ func (a *App) describe(p string, st os.FileInfo, loc *time.Location) (*FileRow, 
 	}
 	d := pickDate(name, ex, pr, loc, st.ModTime())
 	r.Day, r.Taken = d.Day, d.Taken
+	r.Meta = metaJSON(p, ex, pr)
 	return r, d.Method
 }
 
@@ -276,4 +280,66 @@ func (a *App) WarmThumbs() {
 func fileExists(p string) bool {
 	st, err := os.Stat(p)
 	return err == nil && !st.IsDir()
+}
+
+// metaJSON packs the details for the info panel. It is "{}" when there are none,
+// so FillDetails doesn't read the file again.
+func metaJSON(path string, ex *ExifInfo, pr *Probe) string {
+	name := filepath.Base(path)
+	var m Meta
+	brand := ""
+	switch {
+	case ex != nil:
+		m = ex.Meta
+	case pr != nil:
+		m, brand = pr.Meta, pr.Brand
+	}
+	if m.Make == "" {
+		m.Make = guessMake(name, brand)
+	}
+	if pr != nil && m.Make == "Sony" && m.Model == "" {
+		readSonyXML(path, &m)
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return "{}"
+	}
+	return string(b)
+}
+
+// FillDetails reads camera, lens and location details for files added before
+// Librarian stored them. It runs once per file, in the background.
+func (a *App) FillDetails() {
+	todo, err := a.DB.FilesWithoutMeta()
+	if err != nil || len(todo) == 0 || !a.Jobs.Start("details", "Reading photo details") {
+		return
+	}
+	a.Jobs.SetTotal("details", len(todo))
+	work := make(chan *FileRow)
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for f := range work {
+				p := a.abs(f.Path)
+				if st, err := os.Stat(p); err == nil {
+					r, _ := a.describe(p, st, time.Local)
+					if err := a.DB.SetMeta(f.ID, r.Meta); err != nil {
+						log.Printf("details %s: %v", f.Path, err)
+					}
+				}
+				a.Jobs.Inc("details")
+			}
+		}()
+	}
+	for _, f := range todo {
+		if a.stop.Load() {
+			break
+		}
+		work <- f
+	}
+	close(work)
+	wg.Wait()
+	a.Jobs.Finish("details", nil, nil)
 }

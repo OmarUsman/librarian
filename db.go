@@ -56,10 +56,12 @@ CREATE TABLE IF NOT EXISTS smart_folders (
 
 // migrations bring older databases up to date. Each is safe to run again.
 var migrations = []string{
-	`ALTER TABLE files ADD COLUMN trashed INTEGER NOT NULL DEFAULT 0`, // unix time it was moved to Trash
-	`UPDATE tags SET kind='tag' WHERE kind != 'tag'`,                  // trips are plain tags now
-	`ALTER TABLE files ADD COLUMN opened INTEGER NOT NULL DEFAULT 0`,  // unix time last opened in the viewer
-	`ALTER TABLE files ADD COLUMN changed INTEGER NOT NULL DEFAULT 0`, // unix time its tags, caption or trash state last changed by hand
+	`ALTER TABLE files ADD COLUMN trashed INTEGER NOT NULL DEFAULT 0`,  // unix time it was moved to Trash
+	`UPDATE tags SET kind='tag' WHERE kind != 'tag'`,                   // trips are plain tags now
+	`ALTER TABLE files ADD COLUMN opened INTEGER NOT NULL DEFAULT 0`,   // unix time last opened in the viewer
+	`ALTER TABLE files ADD COLUMN changed INTEGER NOT NULL DEFAULT 0`,  // unix time its tags, caption or trash state last changed by hand
+	`ALTER TABLE files ADD COLUMN meta TEXT NOT NULL DEFAULT ''`,       // JSON camera/location details; '' means not read yet
+	`UPDATE files SET meta='' WHERE meta LIKE '{"make":"Sony","fps"%'`, // re-read Sony clips read before the model was found
 }
 
 type DB struct{ db *sql.DB }
@@ -75,6 +77,7 @@ type FileRow struct {
 	Orientation, Rating    int
 	Note                   string
 	Missing                bool
+	Meta                   string // JSON details (see Meta); only set by describe
 }
 
 const fileCols = `id,path,name,kind,size,mtime,md5,day,taken,width,height,duration,vcodec,pixfmt,acodec,orientation,rating,note,missing`
@@ -147,10 +150,10 @@ func (d *DB) ScanIndex() (map[string]scanEntry, error) {
 }
 
 func (d *DB) InsertFile(f *FileRow) (int64, error) {
-	res, err := d.db.Exec(`INSERT INTO files(path,name,kind,size,mtime,md5,day,taken,width,height,duration,vcodec,pixfmt,acodec,orientation,added)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	res, err := d.db.Exec(`INSERT INTO files(path,name,kind,size,mtime,md5,day,taken,width,height,duration,vcodec,pixfmt,acodec,orientation,added,meta)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		f.Path, f.Name, f.Kind, f.Size, f.Mtime, f.MD5, f.Day, f.Taken, f.Width, f.Height, f.Duration,
-		f.VCodec, f.PixFmt, f.ACodec, f.Orientation, time.Now().Unix())
+		f.VCodec, f.PixFmt, f.ACodec, f.Orientation, time.Now().Unix(), f.Meta)
 	if err != nil {
 		return 0, err
 	}
@@ -160,9 +163,9 @@ func (d *DB) InsertFile(f *FileRow) (int64, error) {
 // UpdateScanned refreshes a row from disk (also used to re-link a moved file).
 func (d *DB) UpdateScanned(id int64, f *FileRow) error {
 	_, err := d.db.Exec(`UPDATE files SET path=?,name=?,kind=?,size=?,mtime=?,md5=?,day=?,taken=?,width=?,height=?,duration=?,
-		vcodec=?,pixfmt=?,acodec=?,orientation=?,missing=0 WHERE id=?`,
+		vcodec=?,pixfmt=?,acodec=?,orientation=?,missing=0,meta=CASE WHEN ?='' THEN meta ELSE ? END WHERE id=?`,
 		f.Path, f.Name, f.Kind, f.Size, f.Mtime, f.MD5, f.Day, f.Taken, f.Width, f.Height, f.Duration,
-		f.VCodec, f.PixFmt, f.ACodec, f.Orientation, id)
+		f.VCodec, f.PixFmt, f.ACodec, f.Orientation, f.Meta, f.Meta, id)
 	return err
 }
 
@@ -283,31 +286,32 @@ func (d *DB) MediaIDs() ([]int64, error) {
 // --- API views ----------------------------------------------------------------
 
 type FileJSON struct {
-	ID     int64   `json:"id"`
-	Path   string  `json:"p"`
-	Name   string  `json:"n"`
-	Kind   string  `json:"k"`
-	Size   int64   `json:"s"`
-	Mtime  int64   `json:"m"`
-	Day    string  `json:"d"`
-	Taken  string  `json:"tk"`
-	W      int     `json:"w"`
-	H      int     `json:"h"`
-	Dur    float64 `json:"du"`
-	VCodec string  `json:"vc"`
-	PixFmt string  `json:"pf"`
-	ACodec string  `json:"ac"`
-	Rating int     `json:"r"`
-	Note   string  `json:"no"`
-	Added  int64   `json:"a"`
-	Trash  int64   `json:"x"` // when it was moved to Trash, 0 if not
-	Opened int64   `json:"o"` // when it was last opened, 0 if never
-	Change int64   `json:"c"` // when it was last changed by hand (not by an import), 0 if never
-	Tags   []int64 `json:"t"`
+	ID     int64           `json:"id"`
+	Path   string          `json:"p"`
+	Name   string          `json:"n"`
+	Kind   string          `json:"k"`
+	Size   int64           `json:"s"`
+	Mtime  int64           `json:"m"`
+	Day    string          `json:"d"`
+	Taken  string          `json:"tk"`
+	W      int             `json:"w"`
+	H      int             `json:"h"`
+	Dur    float64         `json:"du"`
+	VCodec string          `json:"vc"`
+	PixFmt string          `json:"pf"`
+	ACodec string          `json:"ac"`
+	Rating int             `json:"r"`
+	Note   string          `json:"no"`
+	Added  int64           `json:"a"`
+	Trash  int64           `json:"x"` // when it was moved to Trash, 0 if not
+	Opened int64           `json:"o"` // when it was last opened, 0 if never
+	Change int64           `json:"c"` // when it was last changed by hand (not by an import), 0 if never
+	Meta   json.RawMessage `json:"md,omitempty"`
+	Tags   []int64         `json:"t"`
 }
 
 func (d *DB) ListFiles() ([]*FileJSON, error) {
-	rows, err := d.db.Query(`SELECT id,path,name,kind,size,mtime,day,taken,width,height,duration,vcodec,pixfmt,acodec,rating,note,added,trashed,opened,changed
+	rows, err := d.db.Query(`SELECT id,path,name,kind,size,mtime,day,taken,width,height,duration,vcodec,pixfmt,acodec,rating,note,added,trashed,opened,changed,meta
 		FROM files WHERE missing=0 AND kind != 'proxy'`)
 	if err != nil {
 		return nil, err
@@ -316,10 +320,14 @@ func (d *DB) ListFiles() ([]*FileJSON, error) {
 	byID := map[int64]*FileJSON{}
 	for rows.Next() {
 		f := &FileJSON{Tags: []int64{}}
+		var meta string
 		if err := rows.Scan(&f.ID, &f.Path, &f.Name, &f.Kind, &f.Size, &f.Mtime, &f.Day, &f.Taken, &f.W, &f.H, &f.Dur,
-			&f.VCodec, &f.PixFmt, &f.ACodec, &f.Rating, &f.Note, &f.Added, &f.Trash, &f.Opened, &f.Change); err != nil {
+			&f.VCodec, &f.PixFmt, &f.ACodec, &f.Rating, &f.Note, &f.Added, &f.Trash, &f.Opened, &f.Change, &meta); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if len(meta) > 2 {
+			f.Meta = json.RawMessage(meta)
 		}
 		out = append(out, f)
 		byID[f.ID] = f
@@ -568,5 +576,28 @@ func (d *DB) RenameTag(id int64, name string) error {
 
 func (d *DB) DeleteTag(id int64) error {
 	_, err := d.db.Exec(`DELETE FROM tags WHERE id=?`, id)
+	return err
+}
+
+// FilesWithoutMeta lists photos and videos whose details haven't been read yet.
+func (d *DB) FilesWithoutMeta() ([]*FileRow, error) {
+	rows, err := d.db.Query(`SELECT ` + fileCols + ` FROM files WHERE meta='' AND missing=0 AND kind IN ('photo','video')`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*FileRow
+	for rows.Next() {
+		f, err := scanFileRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+func (d *DB) SetMeta(id int64, meta string) error {
+	_, err := d.db.Exec(`UPDATE files SET meta=? WHERE id=?`, meta, id)
 	return err
 }

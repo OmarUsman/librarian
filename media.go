@@ -37,6 +37,8 @@ type Probe struct {
 	Rotation       int
 	Created        time.Time // container creation_time (UTC)
 	AppleCreation  string    // iPhone local time with offset, e.g. 2026-07-19T11:41:09-0400
+	Meta           Meta      // location, camera and stream details, for the info panel
+	Brand          string    // container major_brand, e.g. XAVC on Sony cameras
 }
 
 type Media struct {
@@ -162,17 +164,27 @@ func (m *Media) Probe(path string) (*Probe, error) {
 		Streams []struct {
 			CodecType   string            `json:"codec_type"`
 			CodecName   string            `json:"codec_name"`
+			FrameRate   string            `json:"avg_frame_rate"`
+			RFrameRate  string            `json:"r_frame_rate"`
+			BitRate     string            `json:"bit_rate"`
+			Transfer    string            `json:"color_transfer"`
+			Bits        string            `json:"bits_per_raw_sample"`
+			SampleRate  string            `json:"sample_rate"`
+			Channels    int               `json:"channels"`
+			Layout      string            `json:"channel_layout"`
 			Width       int               `json:"width"`
 			Height      int               `json:"height"`
 			PixFmt      string            `json:"pix_fmt"`
 			Tags        map[string]string `json:"tags"`
 			Disposition map[string]int    `json:"disposition"`
 			SideData    []struct {
+				Type     string  `json:"side_data_type"`
 				Rotation float64 `json:"rotation"`
 			} `json:"side_data_list"`
 		} `json:"streams"`
 		Format struct {
 			Duration string            `json:"duration"`
+			BitRate  string            `json:"bit_rate"`
 			Tags     map[string]string `json:"tags"`
 		} `json:"format"`
 	}
@@ -192,16 +204,76 @@ func (m *Media) Probe(path string) (*Probe, error) {
 				if sd.Rotation != 0 {
 					p.Rotation = int(sd.Rotation)
 				}
+				if strings.Contains(sd.Type, "DOVI") {
+					p.Meta.Color = "Dolby Vision"
+				}
+			}
+			fps := fraction(s.FrameRate)
+			if fps <= 0 || fps > 1000 {
+				fps = fraction(s.RFrameRate)
+			}
+			if fps > 0 && fps < 1000 {
+				p.Meta.FPS = round(fps, 2)
+			}
+			p.Meta.Bitrate, _ = strconv.ParseInt(s.BitRate, 10, 64)
+			if p.Meta.Color == "" {
+				switch s.Transfer {
+				case "arib-std-b67":
+					p.Meta.Color = "HDR (HLG)"
+				case "smpte2084":
+					p.Meta.Color = "HDR10"
+				}
+			}
+			p.Meta.Bits, _ = strconv.Atoi(s.Bits)
+			if p.Meta.Bits == 0 {
+				switch {
+				case strings.Contains(s.PixFmt, "10"):
+					p.Meta.Bits = 10
+				case strings.Contains(s.PixFmt, "12"):
+					p.Meta.Bits = 12
+				case s.PixFmt != "":
+					p.Meta.Bits = 8
+				}
 			}
 			if r := ((p.Rotation % 360) + 360) % 360; r == 90 || r == 270 {
 				p.Width, p.Height = p.Height, p.Width
 			}
 		case s.CodecType == "audio" && p.ACodec == "":
 			p.ACodec = s.CodecName
+			var parts []string
+			if hz, _ := strconv.Atoi(s.SampleRate); hz > 0 {
+				parts = append(parts, strconv.FormatFloat(float64(hz)/1000, 'f', -1, 64)+" kHz")
+			}
+			switch {
+			case s.Layout != "":
+				parts = append(parts, s.Layout)
+			case s.Channels == 1:
+				parts = append(parts, "mono")
+			case s.Channels == 2:
+				parts = append(parts, "stereo")
+			case s.Channels > 2:
+				parts = append(parts, strconv.Itoa(s.Channels)+" channels")
+			}
+			p.Meta.Audio = strings.Join(parts, " · ")
 		}
+	}
+	if p.Meta.Bitrate == 0 {
+		p.Meta.Bitrate, _ = strconv.ParseInt(j.Format.BitRate, 10, 64)
 	}
 	for k, v := range j.Format.Tags {
 		switch strings.ToLower(k) {
+		case "com.apple.quicktime.location.iso6709", "location", "location-eng":
+			if lat, lon, alt, ok := parseISO6709(v); ok && p.Meta.Lat == nil {
+				p.Meta.SetGPS(lat, lon, alt)
+			}
+		case "com.apple.quicktime.make", "make":
+			p.Meta.Make = strings.TrimSpace(v)
+		case "com.apple.quicktime.model", "model":
+			p.Meta.Model = strings.TrimSpace(v)
+		case "com.apple.quicktime.software":
+			p.Meta.Software = strings.TrimSpace(v)
+		case "major_brand":
+			p.Brand = v
 		case "com.apple.quicktime.creationdate":
 			p.AppleCreation = v
 		case "creation_time":

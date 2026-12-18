@@ -20,6 +20,7 @@ type ExifInfo struct {
 	Orientation int
 	Width       int
 	Height      int
+	Meta        Meta // camera, lens, exposure and GPS, for the info panel
 }
 
 var errNoExif = errors.New("no exif")
@@ -449,6 +450,19 @@ func parseTIFF(b []byte) *ExifInfo {
 		v, _ := u32(e + 8)
 		return v
 	}
+	// rat reads the i-th unsigned rational an entry points at.
+	rat := func(e, i int) float64 {
+		off, ok := u32(e + 8)
+		if !ok {
+			return 0
+		}
+		n, ok1 := u32(off + i*8)
+		d, ok2 := u32(off + i*8 + 4)
+		if !ok1 || !ok2 || d == 0 {
+			return 0
+		}
+		return float64(n) / float64(d)
+	}
 	walk := func(ifd int, fn func(tag, entry int)) {
 		n, ok := u16(ifd)
 		if !ok || n > 1000 {
@@ -468,16 +482,25 @@ func parseTIFF(b []byte) *ExifInfo {
 	if !ok {
 		return nil
 	}
-	exifIFD := 0
+	exifIFD, gpsIFD := 0, 0
 	var dt0, digitized string
+	m := &info.Meta
 	walk(ifd0, func(tag, e int) {
 		switch tag {
 		case 0x0112:
 			info.Orientation = num(e)
 		case 0x8769:
 			exifIFD = num(e)
+		case 0x8825:
+			gpsIFD = num(e)
 		case 0x0132:
 			dt0 = ascii(e)
+		case 0x010F:
+			m.Make = ascii(e)
+		case 0x0110:
+			m.Model = ascii(e)
+		case 0x0131:
+			m.Software = ascii(e)
 		}
 	})
 	if exifIFD > 0 {
@@ -493,8 +516,53 @@ func parseTIFF(b []byte) *ExifInfo {
 				info.Width = num(e)
 			case 0xA003:
 				info.Height = num(e)
+			case 0x8827:
+				m.ISO = num(e)
+			case 0x829D:
+				m.FNumber = round(rat(e, 0), 1)
+			case 0x829A:
+				m.Exposure = exposureText(rat(e, 0))
+			case 0x920A:
+				m.Focal = round(rat(e, 0), 1)
+			case 0xA405:
+				m.Focal35 = num(e)
+			case 0xA434:
+				m.Lens = ascii(e)
 			}
 		})
+	}
+	if gpsIFD > 0 {
+		var latRef, lonRef string
+		var lat, lon, alt float64
+		hasLat, hasLon, below := false, false, false
+		walk(gpsIFD, func(tag, e int) {
+			switch tag {
+			case 1:
+				latRef = ascii(e)
+			case 2:
+				lat, hasLat = rat(e, 0)+rat(e, 1)/60+rat(e, 2)/3600, true
+			case 3:
+				lonRef = ascii(e)
+			case 4:
+				lon, hasLon = rat(e, 0)+rat(e, 1)/60+rat(e, 2)/3600, true
+			case 5:
+				below = e+8 < len(b) && b[e+8] == 1 // BYTE: 1 means below sea level
+			case 6:
+				alt = rat(e, 0)
+			}
+		})
+		if hasLat && hasLon && (lat != 0 || lon != 0) {
+			if latRef == "S" {
+				lat = -lat
+			}
+			if lonRef == "W" {
+				lon = -lon
+			}
+			if below {
+				alt = -alt
+			}
+			m.SetGPS(lat, lon, alt)
+		}
 	}
 	for _, cand := range []string{info.DateTime, digitized, dt0} {
 		if (&ExifInfo{DateTime: cand}).Day() != "" {

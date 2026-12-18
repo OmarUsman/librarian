@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"mime"
@@ -40,6 +41,7 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("POST /api/smart/save", a.hSmartSave)
 	mux.HandleFunc("POST /api/smart/delete", a.hSmartDelete)
 	mux.HandleFunc("POST /api/files/update", a.hUpdateFiles)
+	mux.HandleFunc("POST /api/map", a.hMap)
 	mux.HandleFunc("POST /api/opened", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			ID int64 `json:"id"`
@@ -463,4 +465,33 @@ func (a *App) touchChanged(ids []int64) {
 	if err := a.DB.Touch(ids, "changed"); err != nil {
 		log.Printf("recents: %v", err)
 	}
+}
+
+// hMap opens the file's location in the system's maps app (Apple Maps on Mac,
+// Google Maps in the browser elsewhere). The URL is built from the stored numbers only.
+func (a *App) hMap(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID int64 `json:"id"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		httpErr(w, err, 400)
+		return
+	}
+	var raw string
+	if err := a.DB.db.QueryRow(`SELECT meta FROM files WHERE id=?`, req.ID).Scan(&raw); err != nil {
+		httpErr(w, err, 404)
+		return
+	}
+	var m Meta
+	if json.Unmarshal([]byte(raw), &m) != nil || m.Lat == nil || m.Lon == nil {
+		httpErr(w, errors.New("this item has no location"), 404)
+		return
+	}
+	ll := fmt.Sprintf("%.6f,%.6f", *m.Lat, *m.Lon)
+	u := "https://www.google.com/maps/search/?api=1&query=" + ll
+	if runtime.GOOS == "darwin" {
+		u = "https://maps.apple.com/?ll=" + ll + "&q=" + ll
+	}
+	openURL(u)
+	writeJSON(w, map[string]bool{"ok": true})
 }

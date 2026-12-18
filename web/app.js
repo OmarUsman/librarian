@@ -901,18 +901,52 @@ function renderInspector() {
   kids.push(card);
 
   if (one) {
-    const rows = [['Kind', `${ext(one.n).toUpperCase()} ${one.k === 'video' ? 'video' : 'image'}`]];
-    if (one.w) rows.push(['Dimensions', `${one.w} × ${one.h}`]);
-    if (one.k === 'video') { rows.push(['Duration', fmtDur(one.du)]); rows.push(['Codec', [one.vc, one.ac].filter(Boolean).join(' · ') || '—']); }
-    rows.push(['Size', fmtBytes(one.s)]);
+    const md = one.md || {};
+    const infoCard = (title, rows, extra) => {
+      rows = rows.filter(r => r && r[1]);
+      if (!rows.length && !extra) return null;
+      return h('div', { class: 'card info' }, title ? h('div', { class: 'card-title', text: title }) : null,
+        rows.map(([k, v]) => h('div', { class: 'row' }, h('span', { class: 'k', text: k }), h('span', { class: 'v selectable', text: v, title: v }))), extra || null);
+    };
+    // camera
+    const make = md.make && md.make.length > 3 && md.make === md.make.toUpperCase() ? md.make[0] + md.make.slice(1).toLowerCase() : md.make;
+    const camera = [make, md.model].filter(Boolean).reduce((acc, x) => (acc && x.toLowerCase().startsWith(acc.toLowerCase()) ? x : [acc, x].filter(Boolean).join(' ')), '');
+    // "iPhone 17 back dual wide camera 5.96mm f/1.6" → "Back dual wide" (aperture and focal length have their own rows)
+    let lens = md.lens && md.model && md.lens.startsWith(md.model) ? md.lens.slice(md.model.length).trim() : md.lens || '';
+    lens = lens.replace(/\s*\d+(\.\d+)?\s*mm\s+f\/\d+(\.\d+)?$/i, '').replace(/\s+camera$/i, '');
+    lens = lens.charAt(0).toUpperCase() + lens.slice(1);
+    const exposure = [md.f && `ƒ/${md.f}`, md.exp && `${md.exp} s`, md.iso && `ISO ${md.iso}`].filter(Boolean).join('  ·  ');
+    const focal = md.mm35 ? `${md.mm35} mm${md.mm && Math.round(md.mm) !== md.mm35 ? ` (${md.mm} mm actual)` : ''}` : md.mm ? `${md.mm} mm` : '';
+    kids.push(infoCard('Camera', [['Camera', camera], ['Lens', lens], ['Exposure', exposure], ['Focal length', focal], ['Software', md.sw]]));
+    // location
+    if (md.lat != null && md.lon != null) {
+      const coord = `${Math.abs(md.lat).toFixed(4)}° ${md.lat >= 0 ? 'N' : 'S'}, ${Math.abs(md.lon).toFixed(4)}° ${md.lon >= 0 ? 'E' : 'W'}`;
+      kids.push(infoCard('Location', [['Coordinates', coord], ['Altitude', md.alt != null ? `${Math.round(md.alt)} m` : '']],
+        h('div', { class: 'row' }, h('button', { class: 'btn small', text: S.config.platform === 'darwin' ? 'Show in Maps' : 'Show on Map', onclick: guarded(() => api('/api/map', { id: one.id })) }))));
+    }
+    // file
+    const video = one.k === 'video' ? [codecName(one.vc), md.bits && `${md.bits}-bit`, md.color].filter(Boolean).join(' · ') : '';
+    const audio = one.k === 'video' ? [codecName(one.ac), md.audio].filter(Boolean).join(' · ') : '';
+    const rows = [
+      ['Kind', `${ext(one.n).toUpperCase()} ${one.k === 'video' ? 'video' : 'image'}`],
+      ['Dimensions', one.w ? `${one.w} × ${one.h}` : ''],
+      ['Duration', one.k === 'video' ? fmtDur(one.du) : ''],
+      ['Frame rate', md.fps ? `${md.fps} fps` : ''],
+      ['Video', video],
+      ['Audio', audio],
+      ['Bitrate', md.br ? `${md.br >= 1e6 ? Math.round(md.br / 1e6) + ' Mbps' : Math.round(md.br / 1e3) + ' kbps'}` : ''],
+      ['Size', fmtBytes(one.s)],
+    ];
     if (one.a) { const d = new Date(one.a * 1000); rows.push(['Added', `${MONTHS[d.getMonth()].slice(0, 3)} ${d.getDate()}, ${d.getFullYear()}`]); }
     rows.push(['Folder', one.p.split('/').slice(0, -1).join(' › ') || 'library']);
-    kids.push(h('div', { class: 'card info' }, rows.map(([k, v]) => h('div', { class: 'row' }, h('span', { class: 'k', text: k }), h('span', { class: 'v selectable', text: v, title: v })))));
+    kids.push(infoCard('File', rows));
     kids.push(h('div', { class: 'insp-actions' },
       h('button', { class: 'btn', text: S.config.platform === 'windows' ? 'Show in Explorer' : 'Show in Finder', onclick: () => reveal(one.id) })));
   }
   box.replaceChildren(...kids);
 }
+const CODECS = { hevc: 'HEVC', h264: 'H.264', av1: 'AV1', vp9: 'VP9', prores: 'ProRes', aac: 'AAC', mp3: 'MP3', opus: 'Opus', ac3: 'Dolby Digital', eac3: 'Dolby Digital+', alac: 'Apple Lossless', flac: 'FLAC' };
+const codecName = c => (!c ? '' : c.startsWith('pcm_') ? 'PCM' : CODECS[c] || c.toUpperCase());
 function viewSummary() {
   if (S.view.type === 'tags') return h('div', { style: 'display:flex;flex-direction:column;gap:6px' }, h('div', { class: 'insp-name', text: 'Tags' }), h('div', { class: 'insp-sub', text: `${plural(S.tags.size, 'tag')}. Right-click a tag to rename or delete it.` }));
   const list = S.order.map(id => S.byId.get(id));
@@ -1015,8 +1049,13 @@ function renderViewer(media) {
   $('.v-info', stage)?.remove();
   if (S.lbInfo) {
     const rows = [['Tags', tagsOf(f).map(t => t.name).join(', ') || 'None']];
+    const md = f.md || {};
+    if (md.make || md.model) rows.push(['Camera', [md.make, md.model].filter(Boolean).join(' ').replace(/^(\w+) \1 /i, '$1 ')]);
+    if (md.f || md.exp || md.iso) rows.push(['Exposure', [md.f && `ƒ/${md.f}`, md.exp && `${md.exp} s`, md.iso && `ISO ${md.iso}`].filter(Boolean).join(' · ')]);
+    if (md.lat != null) rows.push(['Location', `${Math.abs(md.lat).toFixed(4)}° ${md.lat >= 0 ? 'N' : 'S'}, ${Math.abs(md.lon).toFixed(4)}° ${md.lon >= 0 ? 'E' : 'W'}`]);
     if (f.w) rows.push(['Dimensions', `${f.w} × ${f.h}`]);
     if (f.k === 'video') rows.push(['Duration', fmtDur(f.du)]);
+    if (md.fps) rows.push(['Frame rate', `${md.fps} fps`]);
     rows.push(['Size', fmtBytes(f.s)]);
     if (f.no) rows.push(['Caption', f.no]);
     stage.append(h('div', { class: 'v-info' }, h('b', { text: 'Info' }), rows.map(([k, val]) => h('div', { class: 'row' }, h('span', { text: k }), h('span', { text: val, title: val })))));

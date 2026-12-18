@@ -113,6 +113,15 @@ func main() {
 	defer app.DB.Close()
 
 	switch cmd {
+	case "describe": // print what Librarian reads from files; changes nothing
+		for _, p := range fl.Args() {
+			st, err := os.Stat(p)
+			if err != nil {
+				fail(err)
+			}
+			r, method := app.describe(p, st, time.Local)
+			fmt.Printf("%s\n  day %s (%s)  %dx%d  %s\n", p, r.Day, method, r.Width, r.Height, r.Meta)
+		}
 	case "scan":
 		res, err := app.Scan()
 		if err != nil {

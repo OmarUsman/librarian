@@ -232,6 +232,7 @@ func (h *Host) Open(lib string) error {
 		if _, err := na.Scan(); err != nil {
 			log.Println("scan:", err)
 		}
+		go na.FillDetails()
 		na.WarmThumbs()
 	}()
 	return nil
