@@ -333,7 +333,7 @@ input[type=range] { accent-color: var(--accent); }
 .lib-head { display: flex; align-items: center; gap: 9px; border: 0; background: none; color: var(--text); padding: 4px 8px; margin: 0 0 8px; border-radius: 7px; font-size: 15px; font-weight: 600; max-width: 100%; }
 .lib-head:hover { background: var(--ctl); }
 .lib-head .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lib-head .chev { color: var(--sub); font-size: 10px; letter-spacing: -1px; }
+.lib-head .chev { color: var(--sub); display: flex; }
 .sw-ico { width: 24px; height: 24px; flex: none; -webkit-user-drag: none; }
 .nav-item .ico { color: var(--sub); display: flex; }
 .nav-item.on .ico { color: var(--accent); }

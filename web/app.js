@@ -64,6 +64,8 @@ function fmtShort(f) {
 
 // ============ icons (SF Symbols-like strokes) ============
 const ICONS = {
+  // from Lucide (ISC license): chevrons-up-down
+  updown: 'M7 15l5 5 5-5M7 9l5-5 5 5',
   all: 'M4 13l2.5-7h11l2.5 7v6H4zM4 13h5l1 2h4l1-2h5',
   star: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z',
   clock: 'M12 7v5l3 2M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18',
@@ -301,7 +303,7 @@ function renderNav() {
   const ico = name => h('span', { class: 'ico', html: icon(name, 17, 1.7) });
   const count = test => S.files.reduce((n, f) => n + (test(f) ? 1 : 0), 0);
   const kids = [h('button', { class: 'lib-head', title: S.config.library || '', onclick: openSwitcher },
-    h('img', { class: 'sw-ico', src: '/icon.png', alt: '' }), h('span', { class: 'nm', text: S.config.name || 'Library' }), h('span', { class: 'chev', text: '⌃⌄' }))];
+    h('img', { class: 'sw-ico', src: '/icon.png', alt: '' }), h('span', { class: 'nm', text: S.config.name || 'Library' }), h('span', { class: 'chev', html: icon('updown', 14, 2) }))];
   kids.push(item({ type: 'all', id: null }, 'All', count(VIEWS.all.test), ico('all')));
   kids.push(item({ type: 'recent', id: null }, 'Recents', count(VIEWS.recent.test), ico('clock')));
   kids.push(item({ type: 'tags', id: null }, 'Tags', S.tags.size, ico('tag')));
