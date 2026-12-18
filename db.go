@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -46,7 +47,18 @@ CREATE TABLE IF NOT EXISTS file_tags (
   PRIMARY KEY (file_id, tag_id)
 );
 CREATE INDEX IF NOT EXISTS file_tags_tag ON file_tags(tag_id);
+CREATE TABLE IF NOT EXISTS smart_folders (
+  id    INTEGER PRIMARY KEY,
+  name  TEXT NOT NULL,
+  rules TEXT NOT NULL DEFAULT '{}'      -- JSON, interpreted by the UI
+);
 `
+
+// migrations bring older databases up to date. Each is safe to run again.
+var migrations = []string{
+	`ALTER TABLE files ADD COLUMN trashed INTEGER NOT NULL DEFAULT 0`, // unix time it was moved to Trash
+	`UPDATE tags SET kind='tag' WHERE kind != 'tag'`,                  // trips are plain tags now
+}
 
 type DB struct{ db *sql.DB }
 
@@ -87,6 +99,12 @@ func OpenDB(path string) (*DB, error) {
 	if _, err := d.Exec(schema); err != nil {
 		d.Close()
 		return nil, err
+	}
+	for _, m := range migrations {
+		if _, err := d.Exec(m); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			d.Close()
+			return nil, fmt.Errorf("updating database: %w", err)
+		}
 	}
 	return &DB{db: d}, nil
 }
@@ -280,11 +298,12 @@ type FileJSON struct {
 	Rating int     `json:"r"`
 	Note   string  `json:"no"`
 	Added  int64   `json:"a"`
+	Trash  int64   `json:"x"` // when it was moved to Trash, 0 if not
 	Tags   []int64 `json:"t"`
 }
 
 func (d *DB) ListFiles() ([]*FileJSON, error) {
-	rows, err := d.db.Query(`SELECT id,path,name,kind,size,mtime,day,taken,width,height,duration,vcodec,pixfmt,acodec,rating,note,added
+	rows, err := d.db.Query(`SELECT id,path,name,kind,size,mtime,day,taken,width,height,duration,vcodec,pixfmt,acodec,rating,note,added,trashed
 		FROM files WHERE missing=0 AND kind != 'proxy'`)
 	if err != nil {
 		return nil, err
@@ -294,7 +313,7 @@ func (d *DB) ListFiles() ([]*FileJSON, error) {
 	for rows.Next() {
 		f := &FileJSON{Tags: []int64{}}
 		if err := rows.Scan(&f.ID, &f.Path, &f.Name, &f.Kind, &f.Size, &f.Mtime, &f.Day, &f.Taken, &f.W, &f.H, &f.Dur,
-			&f.VCodec, &f.PixFmt, &f.ACodec, &f.Rating, &f.Note, &f.Added); err != nil {
+			&f.VCodec, &f.PixFmt, &f.ACodec, &f.Rating, &f.Note, &f.Added, &f.Trash); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -358,9 +377,6 @@ func ensureTag(q querier, name, kind string) (int64, error) {
 	var k string
 	err := q.QueryRow(`SELECT id, kind FROM tags WHERE name = ?`, name).Scan(&id, &k)
 	if err == nil {
-		if k != kind {
-			return 0, fmt.Errorf("%q is already used as a %s", name, k)
-		}
 		return id, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
@@ -400,30 +416,98 @@ func (d *DB) ApplyTags(ids []int64, add []string, remove []int64) error {
 	return tx.Commit()
 }
 
-// SetTrip puts files in one trip (a file has at most one). Empty name clears it.
-func (d *DB) SetTrip(ids []int64, name string) error {
+// SetTrashed moves files to Trash (on=true) or puts them back.
+func (d *DB) SetTrashed(ids []int64, on bool) error {
 	tx, err := d.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var tid int64
-	if strings.TrimSpace(name) != "" {
-		if tid, err = ensureTag(tx, name, "trip"); err != nil {
-			return err
-		}
+	var at int64
+	if on {
+		at = time.Now().Unix()
 	}
 	for _, id := range ids {
-		if _, err := tx.Exec(`DELETE FROM file_tags WHERE file_id=? AND tag_id IN (SELECT id FROM tags WHERE kind='trip')`, id); err != nil {
+		if _, err := tx.Exec(`UPDATE files SET trashed=? WHERE id=?`, at, id); err != nil {
 			return err
-		}
-		if tid != 0 {
-			if _, err := tx.Exec(`INSERT OR IGNORE INTO file_tags(file_id, tag_id) VALUES(?, ?)`, id, tid); err != nil {
-				return err
-			}
 		}
 	}
 	return tx.Commit()
+}
+
+// TrashedFiles lists files in Trash (and their DJI proxies' rows are left to the next scan).
+func (d *DB) TrashedFiles() ([]*FileRow, error) {
+	rows, err := d.db.Query(`SELECT ` + fileCols + ` FROM files WHERE trashed != 0`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*FileRow
+	for rows.Next() {
+		f, err := scanFileRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+func (d *DB) DeleteFileRow(id int64) error {
+	_, err := d.db.Exec(`DELETE FROM files WHERE id=?`, id)
+	return err
+}
+
+// --- smart folders ------------------------------------------------------------
+
+type SmartFolder struct {
+	ID    int64           `json:"id"`
+	Name  string          `json:"name"`
+	Rules json.RawMessage `json:"rules"`
+}
+
+func (d *DB) ListSmartFolders() ([]SmartFolder, error) {
+	rows, err := d.db.Query(`SELECT id, name, rules FROM smart_folders ORDER BY name COLLATE NOCASE`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SmartFolder{}
+	for rows.Next() {
+		var f SmartFolder
+		var rules string
+		if err := rows.Scan(&f.ID, &f.Name, &rules); err != nil {
+			return nil, err
+		}
+		f.Rules = json.RawMessage(rules)
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+func (d *DB) SaveSmartFolder(f *SmartFolder) error {
+	f.Name = strings.TrimSpace(f.Name)
+	if f.Name == "" {
+		return errors.New("give the smart folder a name")
+	}
+	if !json.Valid(f.Rules) {
+		return errors.New("bad rules")
+	}
+	if f.ID == 0 {
+		res, err := d.db.Exec(`INSERT INTO smart_folders(name, rules) VALUES(?, ?)`, f.Name, string(f.Rules))
+		if err != nil {
+			return err
+		}
+		f.ID, err = res.LastInsertId()
+		return err
+	}
+	_, err := d.db.Exec(`UPDATE smart_folders SET name=?, rules=? WHERE id=?`, f.Name, string(f.Rules), f.ID)
+	return err
+}
+
+func (d *DB) DeleteSmartFolder(id int64) error {
+	_, err := d.db.Exec(`DELETE FROM smart_folders WHERE id=?`, id)
+	return err
 }
 
 func (d *DB) UpdateFiles(ids []int64, rating *int, note *string) error {

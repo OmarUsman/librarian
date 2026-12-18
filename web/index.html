@@ -10,6 +10,8 @@
 <div id="app">
   <aside id="sidebar" aria-label="Sidebar">
     <div class="side-top" data-drag>
+      <button class="icon-btn" id="btnAdd" aria-label="Import" title="Import photos and videos (⇧⌘I)"></button>
+      <button class="icon-btn" id="btnSwap" aria-label="Switch library" title="Switch library (⌘O)"></button>
       <button class="icon-btn" id="btnSidebar" aria-label="Hide sidebar" title="Hide sidebar (⌃⌘S)"></button>
     </div>
     <nav id="nav" aria-label="Library"></nav>
@@ -25,10 +27,8 @@
       <div class="seg" id="kindSeg" role="group" aria-label="Type">
         <button data-kind="" class="on">All</button><button data-kind="photo">Photos</button><button data-kind="video">Videos</button>
       </div>
-      <input type="range" id="zoom" min="90" max="320" step="10" aria-label="Thumbnail size" title="Thumbnail size (⌘+ / ⌘−)">
-      <button class="icon-btn" id="btnSort" aria-label="Sort" title="Sort"></button>
+      <button class="icon-btn" id="btnView" aria-label="View options" title="Sort and thumbnail size"></button>
       <label class="search"><span id="searchIcon"></span><input id="search" type="search" placeholder="Search" aria-label="Search" spellcheck="false" autocomplete="off"></label>
-      <button class="icon-btn" id="btnImport" aria-label="Import" title="Import (⇧⌘I)"></button>
       <button class="icon-btn on" id="btnInspector" aria-label="Hide info" title="Info (⌘I)"></button>
     </header>
     <div id="gridWrap">
@@ -40,6 +40,7 @@
   <aside id="inspector" aria-label="Info"></aside>
 </div>
 
+<div id="welcome" hidden></div>
 <div id="viewer" hidden></div>
 <div id="sheetShade" hidden></div>
 <div id="sheet" role="dialog" aria-modal="true" aria-label="Import" hidden></div>

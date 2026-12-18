@@ -7,12 +7,15 @@ package main
 #cgo LDFLAGS: -framework Cocoa -framework WebKit
 #include <stdlib.h>
 
-void runApp(const char *url);
+void runApp(const char *url, int welcome);
+char *trashFile(const char *path);
 void quitApp(void);
 */
 import "C"
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"runtime"
@@ -23,13 +26,13 @@ import (
 func init() { runtime.LockOSThread() }
 
 var (
-	windowApp    *App
+	windowHost   *Host
 	shutdownHook func()
 )
 
 //export goBusy
 func goBusy() C.int {
-	if windowApp != nil && windowApp.Jobs.Snapshot()["import"].Running {
+	if windowHost != nil && windowHost.importing() {
 		return 1
 	}
 	return 0
@@ -44,23 +47,44 @@ func goWillTerminate() {
 
 //export goShowLibrary
 func goShowLibrary() {
-	if windowApp != nil {
-		_ = exec.Command("open", windowApp.Library).Start()
+	if windowHost == nil {
+		return
+	}
+	if a := windowHost.current(); a != nil {
+		_ = exec.Command("open", a.Library).Start()
 	}
 }
 
 // runWindow shows Librarian in a native window. It does not return: quitting
 // the app runs shutdown (the hook) and exits the process.
-func runWindow(app *App, url string, sig <-chan os.Signal, shutdown func()) {
-	windowApp = app
+func runWindow(h *Host, url string, sig <-chan os.Signal, shutdown func()) {
+	windowHost = h
 	shutdownHook = shutdown
 	go func() {
 		<-sig
 		C.quitApp()
 	}()
+	welcome := 0
+	if h != nil && h.current() == nil {
+		welcome = 1
+	}
 	curl := C.CString(url)
 	defer C.free(unsafe.Pointer(curl))
-	C.runApp(curl)
+	C.runApp(curl, C.int(welcome))
+}
+
+// systemTrash moves a file to the Trash, where Finder can put it back.
+func systemTrash(path string) error {
+	cp := C.CString(path)
+	defer C.free(unsafe.Pointer(cp))
+	if msg := C.trashFile(cp); msg != nil {
+		defer C.free(unsafe.Pointer(msg))
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			return fs.ErrNotExist
+		}
+		return errors.New(C.GoString(msg))
+	}
+	return nil
 }
 
 // alert shows a native dialog; used when there is no terminal to print to.

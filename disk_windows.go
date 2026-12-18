@@ -23,3 +23,14 @@ func diskFree(path string) uint64 {
 	}
 	return avail
 }
+
+// hideDir marks the folder hidden in Explorer, which ignores leading dots.
+func hideDir(path string) {
+	p, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return
+	}
+	if attrs, err := syscall.GetFileAttributes(p); err == nil {
+		_ = syscall.SetFileAttributes(p, attrs|syscall.FILE_ATTRIBUTE_HIDDEN)
+	}
+}

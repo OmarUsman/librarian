@@ -16,34 +16,45 @@ import (
 	"strings"
 )
 
-func (a *App) routes() http.Handler {
-	mux := http.NewServeMux()
+// webHandler serves the UI files.
+func webHandler() http.Handler {
 	web, _ := fs.Sub(webFS, "web")
 	if dir := os.Getenv("LIBRARIAN_WEB"); dir != "" { // development: serve UI files from disk
 		web = os.DirFS(dir)
 	}
-	mux.Handle("GET /", http.FileServerFS(web))
+	return http.FileServerFS(web)
+}
 
-	mux.HandleFunc("GET /api/ping", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]string{"app": appID})
-	})
-	mux.HandleFunc("GET /api/config", a.hConfig)
+// routes are the endpoints for one open library; Host.routes sends requests here.
+func (a *App) routes() http.Handler {
+	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/files", a.hFiles)
 	mux.HandleFunc("GET /api/tags", a.hTags)
 	mux.HandleFunc("GET /api/status", a.hStatus)
 	mux.HandleFunc("POST /api/tags/apply", a.hApplyTags)
 	mux.HandleFunc("POST /api/tags/rename", a.hRenameTag)
 	mux.HandleFunc("POST /api/tags/delete", a.hDeleteTag)
-	mux.HandleFunc("POST /api/trip", a.hSetTrip)
+	mux.HandleFunc("POST /api/trash", a.hTrash)
+	mux.HandleFunc("POST /api/trash/empty", a.hEmptyTrash)
+	mux.HandleFunc("GET /api/smart", a.hSmartList)
+	mux.HandleFunc("POST /api/smart/save", a.hSmartSave)
+	mux.HandleFunc("POST /api/smart/delete", a.hSmartDelete)
 	mux.HandleFunc("POST /api/files/update", a.hUpdateFiles)
 	mux.HandleFunc("POST /api/scan", a.hScan)
 	mux.HandleFunc("POST /api/import", a.hImport)
 	mux.HandleFunc("POST /api/reveal", a.hReveal)
+	mux.HandleFunc("POST /api/cache/clear", func(w http.ResponseWriter, r *http.Request) {
+		if err := a.ClearCache(); err != nil {
+			httpErr(w, err, 409)
+			return
+		}
+		writeJSON(w, map[string]string{"cache": a.cacheKey()})
+	})
 	mux.HandleFunc("POST /api/video-preview/{id}", a.hVideoPreview)
 	mux.HandleFunc("GET /thumb/{id}", a.hThumb)
 	mux.HandleFunc("GET /media/{id}", a.hMedia)
 	mux.HandleFunc("GET /preview/{id}", a.hPreview)
-	return guard(mux)
+	return mux
 }
 
 // guard only answers requests addressed to this machine, and only accepts
@@ -93,16 +104,6 @@ func (a *App) fileFromPath(w http.ResponseWriter, r *http.Request) (*FileRow, bo
 		return nil, false
 	}
 	return f, true
-}
-
-func (a *App) hConfig(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, map[string]any{
-		"root":     a.Root,
-		"library":  a.Library,
-		"ingest":   a.Ingest,
-		"platform": runtime.GOOS,
-		"ffmpeg":   a.Media.Available(),
-	})
 }
 
 func (a *App) hFiles(w http.ResponseWriter, r *http.Request) {
@@ -175,17 +176,84 @@ func (a *App) hDeleteTag(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
-func (a *App) hSetTrip(w http.ResponseWriter, r *http.Request) {
+func (a *App) hTrash(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		IDs  []int64 `json:"ids"`
-		Name string  `json:"name"`
+		IDs []int64 `json:"ids"`
+		On  bool    `json:"on"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		httpErr(w, err, 400)
 		return
 	}
-	if err := a.DB.SetTrip(req.IDs, req.Name); err != nil {
-		httpErr(w, err, 409)
+	if err := a.DB.SetTrashed(req.IDs, req.On); err != nil {
+		httpErr(w, err, 500)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// hEmptyTrash removes the files in Trash from the library: on a Mac they go
+// to the system Trash (so they can still be recovered there); elsewhere they
+// are deleted.
+func (a *App) hEmptyTrash(w http.ResponseWriter, r *http.Request) {
+	if a.Jobs.Snapshot()["import"].Running {
+		httpErr(w, errBusy, 409)
+		return
+	}
+	files, err := a.DB.TrashedFiles()
+	if err != nil {
+		httpErr(w, err, 500)
+		return
+	}
+	removed, failed := 0, []string{}
+	for _, f := range files {
+		p := a.abs(f.Path)
+		if err := systemTrash(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			failed = append(failed, f.Name+": "+err.Error())
+			continue
+		}
+		_ = os.Remove(a.Media.ThumbPath(f))
+		if err := a.DB.DeleteFileRow(f.ID); err != nil {
+			failed = append(failed, f.Name+": "+err.Error())
+			continue
+		}
+		removed++
+	}
+	writeJSON(w, map[string]any{"removed": removed, "errors": failed})
+}
+
+func (a *App) hSmartList(w http.ResponseWriter, r *http.Request) {
+	list, err := a.DB.ListSmartFolders()
+	if err != nil {
+		httpErr(w, err, 500)
+		return
+	}
+	writeJSON(w, list)
+}
+
+func (a *App) hSmartSave(w http.ResponseWriter, r *http.Request) {
+	var f SmartFolder
+	if err := readJSON(r, &f); err != nil {
+		httpErr(w, err, 400)
+		return
+	}
+	if err := a.DB.SaveSmartFolder(&f); err != nil {
+		httpErr(w, err, 400)
+		return
+	}
+	writeJSON(w, f)
+}
+
+func (a *App) hSmartDelete(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID int64 `json:"id"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		httpErr(w, err, 400)
+		return
+	}
+	if err := a.DB.DeleteSmartFolder(req.ID); err != nil {
+		httpErr(w, err, 500)
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})
@@ -243,6 +311,9 @@ func (a *App) hImport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !opts.DryRun {
+			if a.onSource != nil {
+				a.onSource(opts.Source)
+			}
 			a.WarmThumbs()
 		}
 	}()

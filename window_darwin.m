@@ -7,6 +7,7 @@
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
 #include <stdlib.h>
+#include <string.h>
 
 extern int goBusy(void);
 extern void goWillTerminate(void);
@@ -17,6 +18,7 @@ extern void goShowLibrary(void);
 @property (strong) WKWebView *web;
 @property (copy) NSString *url;
 @property (copy) NSString *picked; // id chosen in a popup menu
+@property BOOL welcome;            // small fixed window while no library is open
 @end
 
 static LibrarianApp *librarian;
@@ -65,13 +67,13 @@ static NSString *accentScript(void) {
 		w.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
 	}
 	w.minSize = NSMakeSize(980, 600);
+	w.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
 	w.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
 	w.backgroundColor = [NSColor colorWithSRGBRed:0x1c/255.0 green:0x1c/255.0 blue:0x1e/255.0 alpha:1];
 	w.tabbingMode = NSWindowTabbingModeDisallowed;
 	w.releasedWhenClosed = NO;
 	w.delegate = self;
 	[w center];
-	[w setFrameAutosaveName:@"LibrarianMainWindow"];
 
 	WKWebViewConfiguration *cfg = [WKWebViewConfiguration new];
 	if (@available(macOS 12.3, *)) {
@@ -91,10 +93,47 @@ static NSString *accentScript(void) {
 
 	self.window = w;
 	self.web = web;
+	BOOL startSmall = self.welcome;
+	self.welcome = !startSmall; // force applyMode to act
+	[self applyMode:startSmall animate:NO];
 	[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(colorsChanged:)
 		name:NSSystemColorsDidChangeNotification object:nil];
 	[w makeKeyAndOrderFront:nil];
 	[NSApp activateIgnoringOtherApps:YES];
+}
+
+// The welcome screen is a small fixed window, like Obsidian's vault picker;
+// a library gets the full, resizable window with its saved size.
+- (void)applyMode:(BOOL)welcome animate:(BOOL)animate {
+	if (welcome == self.welcome) return;
+	self.welcome = welcome;
+	NSWindow *w = self.window;
+	if (welcome) {
+		if (w.styleMask & NSWindowStyleMaskFullScreen) [w toggleFullScreen:nil];
+		[w setFrameAutosaveName:@""];
+		w.styleMask &= ~NSWindowStyleMaskResizable;
+		[w standardWindowButton:NSWindowZoomButton].enabled = NO;
+		w.minSize = NSMakeSize(720, 460);
+		NSRect vis = (w.screen ?: [NSScreen mainScreen]).visibleFrame;
+		NSRect f = NSMakeRect(NSMidX(vis) - 380, NSMidY(vis) - 240, 760, 480);
+		[w setFrame:f display:YES animate:animate];
+	} else {
+		w.styleMask |= NSWindowStyleMaskResizable;
+		[w standardWindowButton:NSWindowZoomButton].enabled = YES;
+		w.minSize = NSMakeSize(980, 600);
+		NSRect old = w.frame;
+		if (![w setFrameUsingName:@"LibrarianMainWindow"]) {
+			NSRect vis = (w.screen ?: [NSScreen mainScreen]).visibleFrame;
+			CGFloat fw = MIN(1440, vis.size.width), fh = MIN(900, vis.size.height);
+			[w setFrame:NSMakeRect(NSMidX(vis) - fw / 2, NSMidY(vis) - fh / 2, fw, fh) display:NO];
+		}
+		NSRect target = w.frame;
+		if (animate) {
+			[w setFrame:old display:NO];
+			[w setFrame:target display:YES animate:YES];
+		}
+		[w setFrameAutosaveName:@"LibrarianMainWindow"];
+	}
 }
 
 - (void)colorsChanged:(NSNotification *)n {
@@ -147,6 +186,9 @@ static NSString *accentScript(void) {
 		self.picked = nil;
 		[menu popUpMenuPositioningItem:nil atLocation:[NSEvent mouseLocation] inView:nil];
 		reply(self.picked, nil);
+	} else if ([cmd isEqual:@"windowMode"]) {
+		[self applyMode:[m[@"mode"] isEqual:@"welcome"] animate:YES];
+		reply(nil, nil);
 	} else if ([cmd isEqual:@"copy"]) {
 		NSString *text = [m[@"text"] isKindOfClass:[NSString class]] ? m[@"text"] : @"";
 		[[NSPasteboard generalPasteboard] clearContents];
@@ -280,6 +322,8 @@ static void buildMenus(LibrarianApp *d) {
 	item(app, @"Quit Librarian", @selector(terminate:), @"q", 0, nil);
 
 	NSMenu *file = submenu(bar, @"File");
+	command(file, @"Open Library…", @"libraries", @"o", 0, d);
+	[file addItem:[NSMenuItem separatorItem]];
 	command(file, @"Import…", @"import", @"i", cmd | shift, d);
 	command(file, @"Look for New Files", @"rescan", @"", 0, d);
 	[file addItem:[NSMenuItem separatorItem]];
@@ -316,15 +360,26 @@ static void buildMenus(LibrarianApp *d) {
 	NSApp.mainMenu = bar;
 }
 
-void runApp(const char *url) {
+void runApp(const char *url, int welcome) {
 	@autoreleasepool {
 		[NSApplication sharedApplication];
 		[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
 		librarian = [LibrarianApp new];
 		librarian.url = [NSString stringWithUTF8String:url];
+		librarian.welcome = welcome != 0;
 		NSApp.delegate = librarian;
 		buildMenus(librarian);
 		[NSApp run];
+	}
+}
+
+// trashFile moves a file to the Trash; returns NULL or an error message to free().
+char *trashFile(const char *path) {
+	@autoreleasepool {
+		NSError *err = nil;
+		NSURL *u = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
+		if ([[NSFileManager defaultManager] trashItemAtURL:u resultingItemURL:nil error:&err]) return NULL;
+		return strdup((err.localizedDescription ?: @"couldn't move to Trash").UTF8String);
 	}
 }
 

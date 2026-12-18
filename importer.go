@@ -251,8 +251,8 @@ func (a *App) Import(o ImportOptions) (res *ImportResult, err error) {
 
 	if !o.DryRun {
 		if len(tripIDs) > 0 {
-			if err := a.DB.SetTrip(tripIDs, o.Trip); err != nil {
-				res.Errors = append(res.Errors, "trip: "+err.Error())
+			if err := a.DB.ApplyTags(tripIDs, []string{o.Trip}, nil); err != nil {
+				res.Errors = append(res.Errors, "trip tag: "+err.Error())
 			}
 		}
 		if len(tagIDs) > 0 {
@@ -335,7 +335,7 @@ func (a *App) ImportMeta(csvPath string) (int, error) {
 		return n, err
 	}
 	for name, ids := range trips {
-		if err := a.DB.SetTrip(ids, name); err != nil {
+		if err := a.DB.ApplyTags(ids, []string{name}, nil); err != nil {
 			return n, err
 		}
 	}

@@ -12,3 +12,6 @@ func diskFree(path string) uint64 {
 	}
 	return uint64(st.Bavail) * uint64(st.Bsize)
 }
+
+// hideDir: a leading dot already hides the folder here.
+func hideDir(string) {}

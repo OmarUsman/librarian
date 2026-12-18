@@ -3,32 +3,34 @@
 A small, portable photo and video library for an external drive. Put the app on the drive next to your media, open it on Mac or Windows, and browse everything on one scrolling timeline instead of clicking through folders.
 
 - One grid of every photo and video, grouped by month
-- Trips and tags stored in a SQLite database on the drive, not in folders
-- Search, filter by type, ratings and notes
+- Sidebar with All, Recents, Tags, Trash, Smart Folders and a Folders tree
+- Tags, ratings and notes stored in a SQLite database inside the library, not in folder names
+- Smart folders that fill themselves from rules (type, tags, rating, dates, text)
+- Search and filter by type
 - HEIC photos and videos preview in the browser; formats a browser can't play (10-bit 4:2:2, PCM audio) get a one-time preview conversion
 - Import with duplicate detection (md5) and verified copies
 - Originals are never re-encoded, compressed or modified
 
-It is a single Go binary that serves a local web UI on `127.0.0.1` and opens your browser. No Docker, no server, no account.
+It is a single Go binary. On Mac it opens in a native window; on Windows it serves a local web UI on `127.0.0.1` and opens your browser. No Docker, no server, no account.
 
-## Drive layout
+## Libraries
+
+Like an Obsidian vault, a library is just a folder. The first time you open the app it asks you to create a new library or open a folder you already have. Switch between libraries from the library name at the top of the sidebar.
 
 ```
-<drive>/
-  library/
-    2026/2026-07/        all files taken that month
-    unsorted/            files with no readable date
-  Librarian/
-    Librarian.app        Mac app
-    Librarian-windows.exe
-    bin/windows/         ffmpeg.exe, ffprobe.exe (Windows only)
-    data/
-      library.db         tags, trips, ratings, notes
-      thumbs/ previews/  generated, safe to delete
-  ingest/                staging folder for new footage
+<library>/
+  2026/2026-07/          all files taken that month
+  unsorted/              files with no readable date
+  .librarian/            hidden; the app's own data
+    library.db           tags, ratings, notes, smart folders, trash
+    thumbs/ previews/    generated, safe to delete (Empty Cache rebuilds them)
 ```
 
-The app looks for `library/` in the folder above its own. Use `--root <path>` to point it elsewhere.
+The list of libraries you've opened is kept per computer, in `~/Library/Application Support/Librarian/` on Mac and `%AppData%\Librarian\` on Windows.
+
+## Trash
+
+Move to Trash (⌘⌫) only hides an item in the app. Empty Trash moves the files to the Finder Trash on Mac, and deletes them on Windows.
 
 ## Requirements
 
@@ -41,19 +43,19 @@ Without ffmpeg the app still runs, but without thumbnails or previews.
 
 ## Usage
 
-**Mac:** double-click `Librarian.app`. It opens in its own window (a native window with a WebKit view, like Safari's engine) with the usual menus; closing the window quits it. The first time, macOS asks to let it access files on a removable volume: click Allow. Its log is in `data/librarian.log`.
+**Mac:** double-click `Librarian.app`. It opens in its own window (a native window with a WebKit view, like Safari's engine) with the usual menus; closing the window quits it. The first time, macOS asks to let it access files on a removable volume: click Allow. Its log is in `~/Library/Application Support/Librarian/librarian.log`.
 
 **Windows:** double-click `Librarian-windows.exe` and keep its window open while you use it.
 
 Commands, from a terminal (on Mac the program is `Librarian.app/Contents/MacOS/Librarian`):
 
 ```bash
-Librarian scan                # pick up files added or moved on disk
-Librarian import --source ../ingest --tz America/Toronto --dry-run
-Librarian import --source ../ingest --tz Asia/Shanghai --trip 2026-china
+Librarian scan --library /Volumes/MyDrive/library     # pick up files added or moved on disk
+Librarian import --library /Volumes/MyDrive/library --source ../ingest --tz America/Toronto --dry-run
+Librarian import --library /Volumes/MyDrive/library --source ../ingest --tz Asia/Shanghai --tags 2026-china
 ```
 
-`--tz` is only used for videos that have no local time embedded. Photos use the camera's own clock.
+Without `--library`, commands use the library the app opened last. `--tz` is only used for videos that have no local time embedded. Photos use the camera's own clock.
 
 ### How files are dated
 
@@ -72,6 +74,7 @@ Librarian import --source ../ingest --tz Asia/Shanghai --trip 2026-china
 | Arrows | Move selection (Shift extends) |
 | 1–5, 0 | Rate, clear rating |
 | T | Add tags |
+| Cmd+Delete | Move to Trash (Put Back in Trash) |
 | / | Search |
 | Cmd/Ctrl+A | Select all |
 | Esc | Clear selection / close |

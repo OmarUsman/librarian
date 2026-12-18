@@ -153,6 +153,9 @@ func (a *App) Scan() (res ScanResult, err error) {
 		if werr != nil {
 			return nil
 		}
+		if a.stop.Load() {
+			return filepath.SkipAll
+		}
 		if p != a.Library && skipEntry(d.Name()) {
 			if d.IsDir() {
 				return filepath.SkipDir
@@ -259,6 +262,9 @@ func (a *App) WarmThumbs() {
 		}()
 	}
 	for _, f := range todo {
+		if a.stop.Load() {
+			break
+		}
 		work <- f
 	}
 	close(work)

@@ -1,12 +1,14 @@
-// Librarian: a portable photo/video library browser that lives on the drive it manages.
+// Librarian: a portable photo/video library browser.
 //
-// Drive layout it expects:
+// A library is any folder; Librarian files media in it by month and keeps
+// its own data inside it, so it can move between computers:
 //
-//	<drive>/library/YYYY/YYYY-MM/<files>   the media
-//	<drive>/Librarian/                     this program, its ffmpeg (Windows), and data/
-//	<drive>/Librarian/data/library.db      tags, trips, ratings, notes (SQLite)
-//	<drive>/Librarian/data/thumbs/         cached thumbnails
-//	<drive>/Librarian/data/previews/       cached HEIC/video previews
+//	<library>/YYYY/YYYY-MM/<files>       the media
+//	<library>/.librarian/library.db      tags, trips, ratings, notes (SQLite)
+//	<library>/.librarian/thumbs/         cached thumbnails
+//	<library>/.librarian/previews/       cached HEIC/video previews
+//
+// Each computer remembers its recent libraries in its user config folder.
 package main
 
 import (
@@ -25,6 +27,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 	_ "time/tzdata" // timezone names on Windows
@@ -39,15 +42,18 @@ const (
 	defaultPort = 7419
 )
 
+// App is one open library.
 type App struct {
-	Root    string // drive root
-	AppDir  string // <root>/Librarian
-	Library string // <root>/library
-	Data    string // <root>/Librarian/data
-	Ingest  string // <root>/ingest (default import source)
+	AppDir  string // folder holding this program (and bin/ with ffmpeg on Windows)
+	Library string // the library folder
+	Data    string // <library>/.librarian
 	DB      *DB
 	Media   *Media
 	Jobs    *Jobs
+
+	handler  http.Handler
+	stop     atomic.Bool  // set when the library is closing: background work stops early
+	onSource func(string) // called with the folder after an import
 }
 
 var pauseOnExit bool
@@ -66,7 +72,8 @@ func main() {
 	pauseOnExit = cmd == "" && !gui
 
 	fl := flag.NewFlagSet(appName, flag.ExitOnError)
-	root := fl.String("root", "", "drive root containing library/ and Librarian/ (default: the folder above this program)")
+	library := fl.String("library", "", "library folder to open (default: the last one opened on this computer)")
+	root := fl.String("root", "", "older layout: a drive with the library in <root>/library")
 	port := fl.Int("port", defaultPort, "port for the local web UI")
 	noBrowser := fl.Bool("no-browser", false, "don't open a browser window")
 	source := fl.String("source", "", "import: folder to import from")
@@ -77,18 +84,35 @@ func main() {
 	csvPath := fl.String("csv", "", "import-meta: CSV with path,day,trip columns")
 	_ = fl.Parse(args)
 
-	app, err := openApp(*root)
+	if gui {
+		_ = os.MkdirAll(configDir(), 0o755)
+		redirectOutput(filepath.Join(configDir(), "librarian.log"))
+	}
+	cfg := loadConfig()
+	lib := *library
+	if lib == "" && *root != "" {
+		lib = filepath.Join(*root, "library")
+	}
+	appDir := programDir()
+
+	if cmd == "" || cmd == "serve" {
+		serve(newHost(appDir, cfg), lib, *port, !*noBrowser)
+		return
+	}
+
+	if lib == "" {
+		lib = cfg.Last
+	}
+	if lib == "" {
+		fail(errors.New("no library: pass --library <folder>, or open one in the app first"))
+	}
+	app, err := openLibrary(lib, appDir)
 	if err != nil {
 		fail(err)
 	}
 	defer app.DB.Close()
-	if gui {
-		redirectOutput(filepath.Join(app.Data, "librarian.log"))
-	}
 
 	switch cmd {
-	case "", "serve":
-		serve(app, *port, !*noBrowser)
 	case "scan":
 		res, err := app.Scan()
 		if err != nil {
@@ -122,6 +146,10 @@ func main() {
 		fmt.Println("import-meta: updated", n, "files")
 	default:
 		fail(fmt.Errorf("unknown command %q (use serve, scan, thumbs, import, import-meta)", cmd))
+	}
+	if cmd == "import" && !*dry {
+		cfg.LastSource = *source
+		_ = cfg.save()
 	}
 }
 
@@ -179,52 +207,25 @@ func fail(err error) {
 	os.Exit(1)
 }
 
-func openApp(rootFlag string) (*App, error) {
-	root := rootFlag
-	if root == "" && bundle != "" {
-		// <drive>/Librarian/Librarian.app
-		root = filepath.Dir(filepath.Dir(bundle))
+// programDir is the folder holding this program: next to Librarian.app, or
+// the .exe's folder. Bundled tools live in its bin/ folder.
+func programDir() string {
+	if bundle != "" {
+		return filepath.Dir(bundle)
 	}
-	if root == "" {
-		exe, err := os.Executable()
-		if err != nil {
-			return nil, err
-		}
-		if r, err := filepath.EvalSymlinks(exe); err == nil {
-			exe = r
-		}
-		root = filepath.Dir(filepath.Dir(exe))
-	}
-	root, err := filepath.Abs(root)
+	exe, err := os.Executable()
 	if err != nil {
-		return nil, err
+		return "."
 	}
-	app := &App{
-		Root:    root,
-		AppDir:  filepath.Join(root, "Librarian"),
-		Library: filepath.Join(root, "library"),
-		Ingest:  filepath.Join(root, "ingest"),
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
 	}
-	app.Data = filepath.Join(app.AppDir, "data")
-	if st, err := os.Stat(app.Library); err != nil || !st.IsDir() {
-		return nil, fmt.Errorf("no library folder at %s\n\nKeep Librarian in the Librarian folder on the drive, next to the library folder.", app.Library)
-	}
-	if err := os.MkdirAll(app.Data, 0o755); err != nil {
-		return nil, err
-	}
-	db, err := OpenDB(filepath.Join(app.Data, "library.db"))
-	if err != nil {
-		return nil, fmt.Errorf("opening database: %w", err)
-	}
-	app.DB = db
-	app.Jobs = NewJobs()
-	app.Media = NewMedia(app.AppDir, app.Data)
-	return app, nil
+	return filepath.Dir(exe)
 }
 
 var errAlreadyRunning = errors.New("already running")
 
-func serve(app *App, port int, openBrowser bool) {
+func serve(h *Host, lib string, port int, openBrowser bool) {
 	ln, url, err := listen(port)
 	if errors.Is(err, errAlreadyRunning) {
 		fmt.Println("Librarian is already running at", url)
@@ -232,7 +233,7 @@ func serve(app *App, port int, openBrowser bool) {
 			// Another copy (e.g. started from a terminal) owns the port: show it in our window.
 			sig := make(chan os.Signal, 1)
 			signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
-			runWindow(app, url, sig, func() {})
+			runWindow(nil, url, sig, func() {})
 		} else if openBrowser {
 			openURL(url)
 		}
@@ -241,31 +242,41 @@ func serve(app *App, port int, openBrowser bool) {
 	if err != nil {
 		fail(err)
 	}
-	srv := &http.Server{Handler: app.routes(), ReadHeaderTimeout: 10 * time.Second}
 
-	if gui {
-		log.Printf("running at %s, library %s", url, app.Library)
-	} else {
-		fmt.Printf("\n  Librarian is running at %s\n  Library: %s\n\n  Keep this window open while you use it. Close it or press Ctrl+C to quit.\n\n", url, app.Library)
-	}
-	if !app.Media.Available() {
-		fmt.Println("  Warning: ffmpeg was not found, so thumbnails and previews are off.")
-		if runtime.GOOS == "darwin" {
-			fmt.Println("  Install it with: brew install ffmpeg")
+	// Open the library given on the command line, else the last one used here.
+	// With neither, the UI shows the welcome screen.
+	if lib != "" {
+		if err := h.Open(lib); err != nil {
+			fail(err)
 		}
-		fmt.Println()
+	} else if h.cfg.Last != "" {
+		if err := h.Open(h.cfg.Last); err != nil {
+			log.Println("reopening last library:", err)
+		}
+	}
+
+	srv := &http.Server{Handler: h.routes(webHandler()), ReadHeaderTimeout: 10 * time.Second}
+	where := "no library open yet"
+	if a := h.current(); a != nil {
+		where = a.Library
+	}
+	if gui {
+		log.Printf("running at %s, library: %s", url, where)
+	} else {
+		fmt.Printf("\n  Librarian is running at %s\n  Library: %s\n\n  Keep this window open while you use it. Close it or press Ctrl+C to quit.\n\n", url, where)
+		if findTool(h.appDir, "ffmpeg") == "" {
+			fmt.Println("  Warning: ffmpeg was not found, so thumbnails and previews are off.")
+			if runtime.GOOS == "darwin" {
+				fmt.Println("  Install it with: brew install ffmpeg")
+			}
+			fmt.Println()
+		}
 	}
 
 	go func() {
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Println("server:", err)
 		}
-	}()
-	go func() {
-		if _, err := app.Scan(); err != nil {
-			log.Println("scan:", err)
-		}
-		app.WarmThumbs()
 	}()
 	if openBrowser && !gui {
 		go func() { time.Sleep(300 * time.Millisecond); openURL(url) }()
@@ -275,13 +286,13 @@ func serve(app *App, port int, openBrowser bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
-		_ = app.DB.Close()
+		h.Shutdown()
 		log.Println("stopped")
 	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	if gui {
-		runWindow(app, url, sig, shutdown) // native window; quitting the app exits
+		runWindow(h, url, sig, shutdown) // native window; quitting the app exits
 		return
 	}
 	<-sig
