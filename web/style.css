@@ -495,5 +495,7 @@ button.path:hover:not(:disabled) { background: rgba(255, 255, 255, 0.09); }
 .map-credit { position: absolute; z-index: 2; left: 6px; bottom: 3px; font-size: 9px; color: rgba(255, 255, 255, 0.45); pointer-events: none; }
 .globe-home { display: flex !important; align-items: center; justify-content: center; color: #e8e8ea; }
 .globe-home:hover { background: rgba(255, 255, 255, 0.08) !important; }
-.tz-auto { padding-top: 4px; }
+/* the label lines up with "Automatic", not the middle of the hint */
+.tz-auto { align-self: start; }
+.form > label:has(+ .tz-auto) { align-self: start; }
 .tz-auto .hint { margin-top: 2px; }
