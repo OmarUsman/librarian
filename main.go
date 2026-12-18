@@ -59,7 +59,11 @@ func main() {
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		cmd, args = args[0], args[1:]
 	}
-	pauseOnExit = cmd == ""
+	bundle = appBundle()
+	// Started from Finder as Librarian.app: no terminal, so use the menu bar,
+	// show errors as dialogs and write output to a log file.
+	gui = bundle != "" && cmd == ""
+	pauseOnExit = cmd == "" && !gui
 
 	fl := flag.NewFlagSet(appName, flag.ExitOnError)
 	root := fl.String("root", "", "drive root containing library/ and Librarian/ (default: the folder above this program)")
@@ -78,6 +82,9 @@ func main() {
 		fail(err)
 	}
 	defer app.DB.Close()
+	if gui {
+		redirectOutput(filepath.Join(app.Data, "librarian.log"))
+	}
 
 	switch cmd {
 	case "", "serve":
@@ -118,8 +125,53 @@ func main() {
 	}
 }
 
+var (
+	bundle string // path of Librarian.app when running from inside one
+	gui    bool   // running as a double-clicked app with no terminal
+)
+
+// appBundle returns the enclosing .app when the program is
+// <something>.app/Contents/MacOS/<exe>, else "".
+func appBundle() string {
+	if runtime.GOOS != "darwin" {
+		return ""
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if r, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = r
+	}
+	macos := filepath.Dir(exe)
+	contents := filepath.Dir(macos)
+	app := filepath.Dir(contents)
+	if filepath.Base(macos) == "MacOS" && filepath.Base(contents) == "Contents" && strings.HasSuffix(app, ".app") {
+		return app
+	}
+	return ""
+}
+
+// redirectOutput sends stdout, stderr and the log to a file, keeping it under ~2 MB.
+func redirectOutput(path string) {
+	if st, err := os.Stat(path); err == nil && st.Size() > 2<<20 {
+		_ = os.Rename(path, path+".old")
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return
+	}
+	os.Stdout, os.Stderr = f, f
+	log.SetOutput(f)
+	log.SetFlags(log.LstdFlags)
+	log.Println("---- Librarian started")
+}
+
 func fail(err error) {
 	fmt.Fprintln(os.Stderr, "\nError:", err)
+	if gui {
+		alert("Librarian couldn't start", err.Error())
+	}
 	if pauseOnExit {
 		fmt.Fprintln(os.Stderr, "\nPress Enter to close.")
 		_, _ = fmt.Scanln()
@@ -129,6 +181,10 @@ func fail(err error) {
 
 func openApp(rootFlag string) (*App, error) {
 	root := rootFlag
+	if root == "" && bundle != "" {
+		// <drive>/Librarian/Librarian.app
+		root = filepath.Dir(filepath.Dir(bundle))
+	}
 	if root == "" {
 		exe, err := os.Executable()
 		if err != nil {
@@ -151,7 +207,7 @@ func openApp(rootFlag string) (*App, error) {
 	}
 	app.Data = filepath.Join(app.AppDir, "data")
 	if st, err := os.Stat(app.Library); err != nil || !st.IsDir() {
-		return nil, fmt.Errorf("no library folder at %s\nKeep this program inside the Librarian folder next to library/, or pass --root", app.Library)
+		return nil, fmt.Errorf("no library folder at %s\n\nKeep Librarian in the Librarian folder on the drive, next to the library folder.", app.Library)
 	}
 	if err := os.MkdirAll(app.Data, 0o755); err != nil {
 		return nil, err
@@ -172,7 +228,7 @@ func serve(app *App, port int, openBrowser bool) {
 	ln, url, err := listen(port)
 	if errors.Is(err, errAlreadyRunning) {
 		fmt.Println("Librarian is already running at", url)
-		if openBrowser {
+		if openBrowser || gui {
 			openURL(url)
 		}
 		return
@@ -182,7 +238,11 @@ func serve(app *App, port int, openBrowser bool) {
 	}
 	srv := &http.Server{Handler: app.routes(), ReadHeaderTimeout: 10 * time.Second}
 
-	fmt.Printf("\n  Librarian is running at %s\n  Library: %s\n\n  Keep this window open while you use it. Close it or press Ctrl+C to quit.\n\n", url, app.Library)
+	if gui {
+		log.Printf("running at %s, library %s", url, app.Library)
+	} else {
+		fmt.Printf("\n  Librarian is running at %s\n  Library: %s\n\n  Keep this window open while you use it. Close it or press Ctrl+C to quit.\n\n", url, app.Library)
+	}
 	if !app.Media.Available() {
 		fmt.Println("  Warning: ffmpeg was not found, so thumbnails and previews are off.")
 		if runtime.GOOS == "darwin" {
@@ -208,7 +268,11 @@ func serve(app *App, port int, openBrowser bool) {
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
-	<-sig
+	if gui {
+		runTray(app, url, sig) // returns when the user quits from the menu bar
+	} else {
+		<-sig
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	_ = srv.Shutdown(ctx)

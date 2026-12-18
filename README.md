@@ -19,7 +19,7 @@ It is a single Go binary that serves a local web UI on `127.0.0.1` and opens you
     2026/2026-07/        all files taken that month
     unsorted/            files with no readable date
   Librarian/
-    Librarian-mac
+    Librarian.app          Mac (menu bar app)
     Librarian-windows.exe
     bin/windows/         ffmpeg.exe, ffprobe.exe (Windows only)
     data/
@@ -41,13 +41,16 @@ Without ffmpeg the app still runs, but without thumbnails or previews.
 
 ## Usage
 
-Double-click the app, or run it from a terminal:
+**Mac:** double-click `Librarian.app`. It opens the library in your browser and adds an icon to the menu bar with Open, Show Library in Finder and Quit. Double-click it again to reopen the browser. Its log is in `data/librarian.log`.
+
+**Windows:** double-click `Librarian-windows.exe` and keep its window open while you use it.
+
+Commands, from a terminal (on Mac the program is `Librarian.app/Contents/MacOS/Librarian`):
 
 ```bash
-./Librarian-mac                     # open the library in your browser
-./Librarian-mac scan                # pick up files added or moved on disk
-./Librarian-mac import --source ../ingest --tz America/Toronto --dry-run
-./Librarian-mac import --source ../ingest --tz Asia/Shanghai --trip 2026-china
+Librarian scan                # pick up files added or moved on disk
+Librarian import --source ../ingest --tz America/Toronto --dry-run
+Librarian import --source ../ingest --tz Asia/Shanghai --trip 2026-china
 ```
 
 `--tz` is only used for videos that have no local time embedded. Photos use the camera's own clock.
@@ -75,12 +78,14 @@ Double-click the app, or run it from a terminal:
 
 ## Building
 
-Requires Go 1.26+. The SQLite driver is pure Go, so cross-compiling needs no C toolchain.
+Requires Go 1.26+ and, for the Mac app, the Xcode command line tools (the menu bar uses Cocoa). The Windows build is pure Go.
 
 ```bash
-GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o Librarian-mac .
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o Librarian-windows.exe .
+./build.sh                         # dist/Librarian.app (universal) and dist/Librarian-windows.exe
+./build.sh /Volumes/MyDrive/Librarian
 ```
+
+`tools/icongen` draws the app and menu bar icons.
 
 During UI work, set `LIBRARIAN_WEB=./web` to serve the UI from disk instead of the embedded copy.
 
