@@ -19,7 +19,7 @@ It is a single Go binary that serves a local web UI on `127.0.0.1` and opens you
     2026/2026-07/        all files taken that month
     unsorted/            files with no readable date
   Librarian/
-    Librarian.app          Mac (menu bar app)
+    Librarian.app        Mac app
     Librarian-windows.exe
     bin/windows/         ffmpeg.exe, ffprobe.exe (Windows only)
     data/
@@ -41,7 +41,7 @@ Without ffmpeg the app still runs, but without thumbnails or previews.
 
 ## Usage
 
-**Mac:** double-click `Librarian.app`. It opens the library in your browser and adds an icon to the menu bar with Open, Show Library in Finder and Quit. Double-click it again to reopen the browser. Its log is in `data/librarian.log`.
+**Mac:** double-click `Librarian.app`. It opens in its own window (a native window with a WebKit view, like Safari's engine) with the usual menus; closing the window quits it. The first time, macOS asks to let it access files on a removable volume: click Allow. Its log is in `data/librarian.log`.
 
 **Windows:** double-click `Librarian-windows.exe` and keep its window open while you use it.
 
@@ -78,14 +78,14 @@ Librarian import --source ../ingest --tz Asia/Shanghai --trip 2026-china
 
 ## Building
 
-Requires Go 1.26+ and, for the Mac app, the Xcode command line tools (the menu bar uses Cocoa). The Windows build is pure Go.
+Requires Go 1.26+ and, for the Mac app, the Xcode command line tools (the window uses Cocoa and WebKit). The Windows build is pure Go.
 
 ```bash
 ./build.sh                         # dist/Librarian.app (universal) and dist/Librarian-windows.exe
 ./build.sh /Volumes/MyDrive/Librarian
 ```
 
-`tools/icongen` draws the app and menu bar icons.
+`tools/icongen` draws the app icon.
 
 During UI work, set `LIBRARIAN_WEB=./web` to serve the UI from disk instead of the embedded copy.
 

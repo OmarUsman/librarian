@@ -228,7 +228,12 @@ func serve(app *App, port int, openBrowser bool) {
 	ln, url, err := listen(port)
 	if errors.Is(err, errAlreadyRunning) {
 		fmt.Println("Librarian is already running at", url)
-		if openBrowser || gui {
+		if gui {
+			// Another copy (e.g. started from a terminal) owns the port: show it in our window.
+			sig := make(chan os.Signal, 1)
+			signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+			runWindow(app, url, sig, func() {})
+		} else if openBrowser {
 			openURL(url)
 		}
 		return
@@ -262,20 +267,25 @@ func serve(app *App, port int, openBrowser bool) {
 		}
 		app.WarmThumbs()
 	}()
-	if openBrowser {
+	if openBrowser && !gui {
 		go func() { time.Sleep(300 * time.Millisecond); openURL(url) }()
 	}
 
+	shutdown := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(ctx)
+		_ = app.DB.Close()
+		log.Println("stopped")
+	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	if gui {
-		runTray(app, url, sig) // returns when the user quits from the menu bar
-	} else {
-		<-sig
+		runWindow(app, url, sig, shutdown) // native window; quitting the app exits
+		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	_ = srv.Shutdown(ctx)
+	<-sig
+	shutdown()
 }
 
 func listen(port int) (net.Listener, string, error) {
