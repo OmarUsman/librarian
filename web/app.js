@@ -1491,7 +1491,9 @@ function toggleSidebar(force) {
 // ============ viewer ============
 const WEB_AUDIO = new Set(['', 'aac', 'mp3', 'opus']);
 function canPlayNative(f) {
-  if (!WEB_AUDIO.has(f.ac || '')) return false;
+  // the Mac app's WebKit plays through AVFoundation, which handles PCM sound
+  // (Sony, Panasonic...) the way QuickTime does: no need to convert anything
+  if (!WEB_AUDIO.has(f.ac || '') && !(NATIVE && /^pcm_/.test(f.ac || ''))) return false;
   if (f.vc === 'h264') return /^yuvj?420p$/.test(f.pf);
   if (f.vc === 'hevc') return /^yuv420p(10le)?$/.test(f.pf);
   return ['vp9', 'av1'].includes(f.vc);
@@ -1722,7 +1724,17 @@ function videoPlayer(f) {
 
   // pick how to play it
   let fell = false;
-  const fallback = () => { if (fell) return; fell = true; preparePreview(f, vid, msg); };
+  const fallback = () => {
+    if (fell) return;
+    // couldn't play the file itself: stream it with the sound converted, if possible
+    if (!P.stream && !P.triedStream && canStream(f)) {
+      P.triedStream = P.stream = true;
+      vid.addEventListener('error', () => { P.stream = false; P.offset = 0; fallback(); }, { once: true });
+      vid.src = `/stream/${f.id}?c=${S.config.cache}`;
+      return tryPlay();
+    }
+    fell = true; preparePreview(f, vid, msg);
+  };
   const tryPlay = () => vid.play().catch(() => state());
   if (canPlayNative(f)) {
     vid.addEventListener('error', fallback, { once: true });
