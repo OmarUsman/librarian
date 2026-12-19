@@ -149,11 +149,12 @@ static NSString *keyOf(ICCameraItem *it) {
 	d[@"state"] = _state;
 	if (_cam) {
 		d[@"name"] = _cam.name ?: @"Phone";
-		d[@"apple"] = @([_cam.productKind isEqualToString:@"iPhone"] || [_cam.productKind isEqualToString:@"iPad"]);
-		d[@"canDelete"] = @([_cam.capabilities containsObject:ICCameraDeviceCanDeleteOneFile]);
+		BOOL apple = [_cam.productKind isEqualToString:@"iPhone"] || [_cam.productKind isEqualToString:@"iPad"];
+		d[@"apple"] = apple ? @YES : @NO; // @YES/@NO, so JSON gets true/false, not 1/0
+		d[@"canDelete"] = [_cam.capabilities containsObject:ICCameraDeviceCanDeleteOneFile] ? @YES : @NO;
 	}
 	if (_error) d[@"error"] = _error;
-	d[@"deleting"] = @(_deleting);
+	d[@"deleting"] = _deleting ? @YES : @NO;
 	d[@"deleteTotal"] = @(_deleteTotal);
 	d[@"deleted"] = @(_deleted);
 	d[@"failed"] = @(_failed);

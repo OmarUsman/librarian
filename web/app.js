@@ -556,9 +556,19 @@ const emptyTrash = guarded(async () => {
 const setTrash = guarded(async (ids, on) => {
   await api('/api/trash', { ids, on });
   for (const id of ids) { const f = S.byId.get(id); if (f) { f.x = on ? Date.now() / 1000 : 0; f.c = Math.floor(Date.now() / 1000); } }
+  // in the grid, the deleted tiles just leave (the rest stays where it is) and
+  // the next item becomes the selection, so you can keep going with the keyboard
+  const gone = new Set(ids);
+  let next = null;
+  if (!S.lb) {
+    const last = Math.max(...ids.map(id => S.order.indexOf(id)));
+    next = S.order.slice(last + 1).find(id => !gone.has(id)) ?? S.order.slice(0, last).reverse().find(id => !gone.has(id)) ?? null;
+  }
   for (const id of ids) S.sel.delete(id);
   if (ids.includes(S.anchor)) S.anchor = null;
-  renderAll(true);
+  if (next != null && !S.sel.size) { S.sel = new Set([next]); S.anchor = next; }
+  if (S.lb || !removeTiles(gone)) renderAll(true);
+  if (next != null) $(`#grid .tile[data-id="${next}"]`)?.scrollIntoView({ block: 'nearest' });
   toast(on ? `Moved ${plural(ids.length, 'item')} to Trash` : `Put back ${plural(ids.length, 'item')}`);
 });
 
@@ -820,6 +830,30 @@ function renderFoot() {
 }
 
 // ============ toolbar ============
+// Take tiles out of the grid without redrawing it, so the scroll position
+// stays put. False when a full redraw is needed instead.
+function removeTiles(gone) {
+  if (!['all', 'recent', 'trash', 'tag', 'smart', 'folder'].includes(S.view.type)) return false;
+  const left = S.order.filter(id => !gone.has(id));
+  if (!left.length) return false;
+  for (const id of gone) {
+    const t = $(`#grid .tile[data-id="${id}"]`);
+    if (!t) continue;
+    const sec = t.closest('section.month');
+    t.remove();
+    if (!sec) continue;
+    const fs = [...$$('.tile', sec)].map(x => S.byId.get(+x.dataset.id)).filter(Boolean);
+    if (!fs.length) { sec.remove(); continue; }
+    const photos = fs.filter(f => f.k === 'photo').length, videos = fs.length - photos;
+    const meta = $('.month-head .meta', sec);
+    if (meta) meta.textContent = [photos && plural(photos, 'photo'), videos && plural(videos, 'video')].filter(Boolean).join(' · ');
+  }
+  S.order = left;
+  S.groups = S.groups.filter(k => $(`#grid section.month[data-month="${CSS.escape(k)}"]`));
+  syncSel();
+  renderNav(); renderToolbar(); renderInspector();
+  return true;
+}
 function renderToolbar() {
   const list = S.order.map(id => S.byId.get(id));
   const days = list.map(f => f.d).filter(Boolean).sort();
@@ -1292,6 +1326,8 @@ function syncSel() {
 }
 // The month header's Select button: select the month, or add it with ⌘/Shift; Deselect when all are in.
 function selectGroup(ids, e) {
+  const shown = new Set(S.order);
+  ids = ids.filter(id => shown.has(id)); // some may have left since (Trash)
   const all = ids.every(id => S.sel.has(id));
   if (all) { for (const id of ids) S.sel.delete(id); syncSel(); renderInspector(); return; }
   if (e.metaKey || e.ctrlKey || e.shiftKey) { for (const id of ids) S.sel.add(id); S.anchor = ids[0]; syncSel(); renderInspector(); return; }
@@ -1559,8 +1595,14 @@ function viewSummary() {
     h('div', { class: 'insp-name', text: S.tagSel.size === 1 ? S.tags.get([...S.tagSel][0])?.name || '' : `${S.tagSel.size} tags selected` }),
     h('div', { class: 'insp-sub', text: `${plural(taggedWith([...S.tagSel]), 'item')} tagged. Double-click to open, Delete to remove${S.tagSel.size > 1 ? ' them' : ' it'}.` }),
     h('div', {}, h('button', { class: 'btn', text: S.tagSel.size > 1 ? `Delete ${S.tagSel.size} Tags…` : 'Delete Tag…', onclick: () => deleteSelectedTags() })));
-  if (S.view.type === 'phone') return h('div', { style: 'display:flex;flex-direction:column;gap:6px' }, h('div', { class: 'insp-name', text: S.phone?.name || 'Phone' }),
-    h('div', { class: 'insp-sub', text: 'Deletes from the phone only what’s already in your library: same name and exact size, with the file on the drive. Nothing in your library is touched.' }));
+  if (S.view.type === 'phone') {
+    const P = S.phoneInfo || {}, row = (k, v) => h('div', { class: 'row' }, h('span', { class: 'k', text: k }), h('span', { class: 'v', text: v }));
+    return h('div', { style: 'display:flex;flex-direction:column;gap:12px' },
+      h('div', {}, h('div', { class: 'insp-name', text: S.phone?.name || 'Phone' }), h('div', { class: 'insp-sub', text: S.phone ? 'Connected' : 'Not connected' })),
+      P.state === 'ready' ? h('div', { class: 'card info' },
+        row('On phone', P.total.toLocaleString()), row('In library', P.safe.toLocaleString()),
+        row('Not in library', (P.rest || []).length.toLocaleString()), row('Can free', fmtBytes(P.safeBytes))) : null);
+  }
   if (S.view.type === 'tags') return h('div', { style: 'display:flex;flex-direction:column;gap:6px' }, h('div', { class: 'insp-name', text: 'Tags' }), h('div', { class: 'insp-sub', text: `${plural(userTags().length, 'tag')}. Right-click a tag to rename or delete it. Tags added by Auto-Tag (✦) aren’t listed here, but search finds them.` }));
   const list = S.order.map(id => S.byId.get(id));
   const photos = list.filter(f => f.k === 'photo').length;
@@ -2241,6 +2283,8 @@ async function renderPhone(fresh) {
   let P;
   try { P = await api('/api/phone'); } catch { return; }
   if (S.view.type !== 'phone') return;
+  S.phoneInfo = P;
+  renderInspector();
   const sig = JSON.stringify(P);
   if (!fresh && sig === phoneShown) return;
   phoneShown = sig;
