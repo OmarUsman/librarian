@@ -184,7 +184,10 @@ const S = {
   imp: null,
 };
 const tagsOf = f => f.t.map(id => S.tags.get(id)).filter(Boolean);
-const userTags = () => [...S.tags.values()].sort((a, b) => a.name.localeCompare(b.name));
+// Tags someone added by hand (or kept). Tags only the auto-tagger has used are
+// left out of tag lists and pickers, but still count for search.
+const userTags = () => [...S.tags.values()].filter(t => t.user).sort((a, b) => a.name.localeCompare(b.name));
+const allTags = () => [...S.tags.values()].sort((a, b) => a.name.localeCompare(b.name));
 const TAG_COLORS = ['#ff9f0a', '#bf5af2', '#30d158', '#64d2ff', '#ff375f', '#ffd60a', '#5e5ce6', '#ac8e68'];
 const lastUsed = f => Math.max(f.o || 0, f.c || 0);
 // The cache key changes per library and when its cache is emptied, so the browser never shows stale thumbnails.
@@ -238,7 +241,8 @@ async function load() {
   S.tags = new Map(tags.map(t => [t.id, t]));
   S.smart = smart;
   // tag covers: newest photo with that tag
-  for (const t of S.tags.values()) { t.cover = null; t.n = 0; }
+  for (const t of S.tags.values()) { t.cover = null; t.n = 0; t.user = false; }
+  for (const f of files) for (const id of f.t) if (!(f.at || []).includes(id)) { const t = S.tags.get(id); if (t) t.user = true; }
   const live = files.filter(f => !f.x).sort((a, b) => (b.d || '').localeCompare(a.d || ''));
   for (const f of live) for (const t of tagsOf(f)) {
     t.n++;
@@ -375,7 +379,7 @@ function renderNav() {
   kids.push(item({ type: 'places', id: null }, 'Places', count(VIEWS.places.test), ico('map')));
   kids.push(item({ type: 'recent', id: null }, 'Recents', count(VIEWS.recent.test), ico('clock')));
   kids.push(item({ type: 'similar', id: null }, 'Similar', count(VIEWS.similar.test), ico('similar')));
-  kids.push(item({ type: 'tags', id: null }, 'Tags', S.tags.size, ico('tag')));
+  kids.push(item({ type: 'tags', id: null }, 'Tags', userTags().length, ico('tag')));
   const trashEl = item({ type: 'trash', id: null }, 'Trash', count(VIEWS.trash.test), ico('trash'));
   trashEl.addEventListener('contextmenu', guarded(async e => {
     e.preventDefault();
@@ -725,13 +729,13 @@ function renderToolbar() {
   const list = S.order.map(id => S.byId.get(id));
   const days = list.map(f => f.d).filter(Boolean).sort();
   $('#viewTitle').textContent = viewTitle();
-  const sub = S.view.type === 'tags' ? plural(S.tags.size, 'tag') : [fmtRange(days[0], days[days.length - 1]), plural(list.length, 'item')].filter(Boolean).join(' · ');
+  const sub = S.view.type === 'tags' ? plural(userTags().length, 'tag') : [fmtRange(days[0], days[days.length - 1]), plural(list.length, 'item')].filter(Boolean).join(' · ');
   $('#viewSub').textContent = S.sel.size > 1 ? `${S.sel.size.toLocaleString()} of ${sub}` : sub;
   $('#btnBack').disabled = S.hpos === 0;
   $('#btnFwd').disabled = S.hpos >= S.hist.length - 1;
   document.title = viewTitle();
   const bytes = list.reduce((n, f) => n + (f ? f.s : 0), 0);
-  $('#statusText').textContent = S.view.type === 'tags' ? plural(S.tags.size, 'tag')
+  $('#statusText').textContent = S.view.type === 'tags' ? plural(userTags().length, 'tag')
     : S.sel.size ? `${S.sel.size.toLocaleString()} of ${plural(list.length, 'item')} selected`
     : list.length ? `${plural(list.length, 'item')}, ${fmtBytes(bytes)}` : '';
 }
@@ -1005,7 +1009,7 @@ function periods() {
 function valuesFor(k, q) {
   q = q.trim().toLowerCase();
   const has = (...xs) => !q || xs.some(x => String(x).toLowerCase().includes(q));
-  if (k === 'tag') return userTags().filter(t => has(t.name)).sort((a, b) => (b.n || 0) - (a.n || 0)).map(t => ({ tok: { k, v: t.id }, label: t.name, meta: (t.n || 0).toLocaleString(), dot: TAG_COLORS[t.id % TAG_COLORS.length] }));
+  if (k === 'tag') return allTags().filter(t => has(t.name)).sort((a, b) => (b.user - a.user) || (b.n || 0) - (a.n || 0)).map(t => ({ tok: { k, v: t.id }, label: t.user ? t.name : `✦ ${t.name}`, name: t.name, meta: (t.n || 0).toLocaleString(), dot: TAG_COLORS[t.id % TAG_COLORS.length] }));
   if (['camera', 'lens', 'fps', 'res'].includes(k)) {
     const of = { camera: cameraOf, lens: lensOf, fps: fpsOf, res: resOf }[k];
     const counts = new Map();
@@ -1058,7 +1062,7 @@ function suggestions() {
       const kind = FILTERS.find(x => x.k === k).kind || (k === 'type' ? 'Type' : k);
       for (const i of valuesFor(k, q)) values.push({ ...i, kind, score: matchScore(i.label, q) + (k === 'lens' ? -1 : 0) });
     }
-    for (const i of valuesFor('tag', q)) values.push({ ...i, kind: 'Tag', score: matchScore(i.label, q) });
+    for (const i of valuesFor('tag', q)) values.push({ ...i, kind: 'Tag', score: matchScore(i.name, q) });
     if (q.length > 2) for (const i of valuesFor('in', q).slice(0, 3)) values.push({ ...i, kind: 'Taken in', score: matchScore(i.label, q) - 1 });
   }
   values.sort((a, b) => b.score - a.score || (b.n || 0) - (a.n || 0));
@@ -1451,7 +1455,7 @@ const fmtGap = sec => (sec < 60 ? 'same minute' : `${Math.round(sec / 60)} min a
 const CODECS = { hevc: 'HEVC', h264: 'H.264', av1: 'AV1', vp9: 'VP9', prores: 'ProRes', aac: 'AAC', mp3: 'MP3', opus: 'Opus', ac3: 'Dolby Digital', eac3: 'Dolby Digital+', alac: 'Apple Lossless', flac: 'FLAC' };
 const codecName = c => (!c ? '' : c.startsWith('pcm_') ? 'PCM' : CODECS[c] || c.toUpperCase());
 function viewSummary() {
-  if (S.view.type === 'tags') return h('div', { style: 'display:flex;flex-direction:column;gap:6px' }, h('div', { class: 'insp-name', text: 'Tags' }), h('div', { class: 'insp-sub', text: `${plural(S.tags.size, 'tag')}. Right-click a tag to rename or delete it.` }));
+  if (S.view.type === 'tags') return h('div', { style: 'display:flex;flex-direction:column;gap:6px' }, h('div', { class: 'insp-name', text: 'Tags' }), h('div', { class: 'insp-sub', text: `${plural(userTags().length, 'tag')}. Right-click a tag to rename or delete it. Tags added by Auto-Tag (✦) aren’t listed here, but search finds them.` }));
   const list = S.order.map(id => S.byId.get(id));
   const photos = list.filter(f => f.k === 'photo').length;
   const days = list.map(f => f.d).filter(Boolean).sort();

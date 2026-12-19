@@ -114,7 +114,7 @@ With Claude:
 
 - **What is sent:** each photo's grid thumbnail, plus its date, camera and place. For a video, one picture of up to six frames: Librarian checks a tiny frame every 5 seconds and keeps only the ones that look different, so a long static shot costs one frame and a busy clip gets its distinct scenes. Your files are never changed or uploaded.
 - **Cost:** about half a cent an item on Claude Opus 5.5, or a fiftieth of a cent on Claude Haiku 5.5 (pick in the sheet). Runs of more than 25 items use the half-price Batch API and usually finish within an hour. You can quit Librarian meanwhile; it picks up the results when it next opens the library.
-- **Tags added automatically** show with a ✦ and a dashed outline. Click one to keep it as your own, or × to remove it. Tick **Tag new imports automatically** to tag each import as it lands.
+- **Tags added automatically** are kept out of the Tags view and the tag pickers, so those stay your own; search still finds them, and its suggestions mark them with ✦. On an item they show and a dashed outline. Click one to keep it as your own, or × to remove it. Tick **Tag new imports automatically** to tag each import as it lands.
 - **Re-Tag Automatically** (right-click a selection) asks again with the chosen model; the new answer replaces the earlier automatic tags but keeps the ones you kept.
 
 ### Near-duplicates
