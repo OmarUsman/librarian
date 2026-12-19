@@ -116,6 +116,16 @@ Plain text matches file names, folders, tags, captions and month names.
 
 **Similar** in the sidebar groups photos and videos that look almost the same: bursts, edits, resized or re-encoded copies. Librarian compares a perceptual hash of each thumbnail, all on your computer. The best copy (most pixels, then largest file) comes first, marked **Best**. **Select Extras** selects the rest of a group; press ⌘⌫ to move them to Trash. Exact copies never get this far: import skips files it already has.
 
+### Finding the best shots
+
+Select the photos from a shoot, right-click, and choose **Find Best Shots**. Everything runs on your computer and nothing is sent anywhere. About 300 photos take under half a minute.
+
+- Each photo is checked for **focus** (missed focus or motion blur) and **exposure** (blown out or too dark). On a Mac, Apple's on-device Vision framework also gives an **overall look** score and checks for **closed eyes** on faces big enough to see.
+- Within each group of near-duplicates, the best frame is picked (one more for every six frames in a long run). Weaker frames are rejected with a reason ("a similar shot is better", "softer than a similar shot"). Clear failures are rejected on their own. Other strong shots are picked too.
+- Results are the tags **pick** and **reject**, in the **Picks** and **Rejects** smart folders. The info panel's **Shot** section says why. Nothing is deleted: look through Rejects, then move what you don't want to Trash. Running it again replaces the earlier pick and reject tags.
+
+From a terminal: `Librarian cull 2026-07-31` checks one day's photos.
+
 ### MCP server (read-only)
 
 `Librarian mcp` lets AI assistants that speak the [Model Context Protocol](https://modelcontextprotocol.io) search and describe your library: summary, search by text, tag, camera, date or location, item details, near-duplicate groups, tags and smart folders. It opens the database read-only, and it has no tools that change anything. Make changes in the app.

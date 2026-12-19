@@ -678,6 +678,8 @@ function renderFoot() {
     kids.push(h('div', { class: 'row' }, h('span', { text: label }), j.total ? h('span', { text: `${j.done.toLocaleString()} of ${j.total.toLocaleString()}` }) : null));
     kids.push(h('div', { class: 'bar' }, h('div', { style: `width:${j.total ? Math.round((j.done / j.total) * 100) : 5}%` })));
   }
+  const cj = S.jobs.cull;
+  if (cj && cj.running) kids.push(h('div', { class: 'row' }, h('span', { text: 'Checking shots' }), cj.total ? h('span', { text: `${cj.done.toLocaleString()} of ${cj.total.toLocaleString()}` }) : null));
   const at = S.jobs.autotag;
   if (at && at.running) kids.push(h('div', { class: 'row' }, h('span', { text: 'Preparing for Claude' }), at.total ? h('span', { text: `${at.done.toLocaleString()} of ${at.total.toLocaleString()}` }) : null));
   else if (S.tagging) kids.push(h('div', { class: 'row', title: 'Batches usually finish within an hour. You can quit Librarian meanwhile.' }, h('span', { text: `Claude is tagging ${plural(S.tagging, 'item')}` })));
@@ -1218,6 +1220,7 @@ const itemMenu = guarded(async (e, id) => {
     { sep: true },
     { id: 'tags', label: 'Add Tags…', key: 't' },
     { id: 'retag', label: files.some(f => f.at?.length) ? 'Re-Tag with Claude' : 'Tag with Claude' },
+    { id: 'cull', label: 'Find Best Shots', disabled: files.filter(f => f.k === 'photo').length < 2 },
     { sep: true },
     { id: 'copy', label: many ? 'Copy Paths' : 'Copy Path', key: 'c', mods: 'cmd+alt' },
     { sep: true },
@@ -1227,7 +1230,10 @@ const itemMenu = guarded(async (e, id) => {
   if (choice === 'open') openViewer(id);
   else if (choice === 'reveal') reveal(ids[0]);
   else if (choice === 'tags') focusTagInput();
-  else if (choice === 'retag') {
+  else if (choice === 'cull') {
+    await api('/api/cull', { ids: files.filter(f => f.k === 'photo').map(f => f.id) });
+    toast(`Checking ${plural(files.filter(f => f.k === 'photo').length, 'photo')}…`);
+  } else if (choice === 'retag') {
     await api('/api/autotag', { start: true, ids });
     toast(many ? `Claude is tagging ${plural(ids.length, 'item')}` : 'Claude is tagging this item');
   }
@@ -1316,6 +1322,22 @@ function renderInspector() {
     const exposure = [md.f && `ƒ/${md.f}`, md.exp && `${md.exp} s`, md.iso && `ISO ${md.iso}`].filter(Boolean).join('  ·  ');
     const focal = md.mm35 ? `${md.mm35} mm${md.mm && Math.round(md.mm) !== md.mm35 ? ` (${md.mm} mm actual)` : ''}` : md.mm ? `${md.mm} mm` : '';
     kids.push(infoCard('Camera', [['Camera', camera], ['Lens', lens], ['Exposure', exposure], ['Focal length', focal], ['Software', md.sw]]));
+    // shot check (Find Best Shots), loaded on demand
+    if (one.k === 'photo') {
+      const box = h('div', { class: 'shot-box' });
+      kids.push(box);
+      api('/api/shot/' + one.id).then(q => {
+        if (!q || !box.isConnected) return;
+        const focus = q.sharp_rel >= 0.6 ? 'Sharp' : q.sharp_rel >= 0.25 ? 'A little soft' : 'Out of focus or blurred';
+        const light = q.clip_hi > 0.3 ? 'Blown out' : q.mean < 40 && q.clip_lo > 0.3 ? 'Too dark' : q.clip_hi > 0.08 ? 'Some bright areas clipped' : 'Good';
+        const look = q.aesthetic == null ? '' : q.aesthetic >= 0.55 ? 'Strong' : q.aesthetic >= 0.4 ? 'Average' : 'Weak';
+        const verdict = q.verdict === 'pick' ? 'Pick' : q.verdict === 'reject' ? 'Reject' : 'Keep';
+        const rows = [['Verdict', q.reason ? `${verdict}: ${q.reason}` : verdict], ['Focus', focus], ['Exposure', light], ['Overall look', look],
+          ['Eyes', q.eyes_closed ? 'Closed' : '']].filter(r => r[1]);
+        box.replaceWith(h('div', { class: 'card info' }, h('div', { class: 'card-title', text: 'Shot' }),
+          rows.map(([k, v]) => h('div', { class: 'row' + (k === 'Verdict' ? ' verdict ' + (q.verdict || 'keep') : '') }, h('span', { class: 'k', text: k }), h('span', { class: 'v', text: v, title: v })))));
+      }).catch(() => {});
+    }
     // location
     const approx = md.lat == null && md.alat != null;
     if (md.lat != null || approx) {
@@ -1996,11 +2018,17 @@ async function pollStatus() {
     if (!S.config.library || welcomeOpen() && !W.libs.current) { await sleep(1500); continue; }
     try {
       const st = await api('/api/status');
-      const wasScanning = S.jobs.scan?.running, wasPreparing = S.jobs.autotag?.running, wasTagging = S.tagging || 0;
+      const wasScanning = S.jobs.scan?.running, wasPreparing = S.jobs.autotag?.running, wasTagging = S.tagging || 0, wasCulling = S.jobs.cull?.running;
       S.jobs = st.jobs; S.free = st.free; S.ffmpeg = st.ffmpeg; S.tagging = st.tagging || 0;
       renderFoot();
       // new auto tags arrive when a batch ends or a small run finishes
       if ((wasScanning && !st.jobs.scan?.running) || S.tagging < wasTagging || (wasPreparing && !st.jobs.autotag?.running)) await load();
+      if (wasCulling && !st.jobs.cull?.running) {
+        await load();
+        const res = st.jobs.cull?.result;
+        if (st.jobs.cull?.error) toast(st.jobs.cull.error);
+        else if (res) toast(`${plural(res.picks, 'pick')}, ${plural(res.rejects, 'reject')}. See Picks and Rejects in Smart Folders.`);
+      }
     } catch {
       $('#sideFoot').replaceChildren(h('div', { class: 'warn', text: 'Lost connection to Librarian.' }));
     }

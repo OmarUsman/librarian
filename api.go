@@ -43,6 +43,8 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /api/tracks", a.hTracks)
 	mux.HandleFunc("GET /api/autotag", a.hTagStatus)
 	mux.HandleFunc("GET /api/similar", a.hSimilar)
+	mux.HandleFunc("POST /api/cull", a.hCull)
+	mux.HandleFunc("GET /api/shot/{id}", a.hShot)
 	mux.HandleFunc("POST /api/autotag", a.hAutoTag)
 	mux.HandleFunc("POST /api/tracks", a.hAddTracks)
 	mux.HandleFunc("POST /api/tracks/delete", a.hDeleteTrack)

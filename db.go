@@ -104,7 +104,7 @@ func OpenDB(path string) (*DB, error) {
 	// One connection: SQLite has a single writer, and this keeps
 	// statements strictly ordered. Never run a query while iterating rows.
 	d.SetMaxOpenConns(1)
-	if _, err := d.Exec(schema + tracksSchema + autotagSchema + settingsSchema); err != nil {
+	if _, err := d.Exec(schema + tracksSchema + autotagSchema + settingsSchema + cullSchema); err != nil {
 		d.Close()
 		return nil, err
 	}

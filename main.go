@@ -14,6 +14,8 @@ package main
 import (
 	"context"
 	"embed"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -201,9 +203,71 @@ func main() {
 			fmt.Printf("%s: %d items in %s, %d in / %d out tokens, $%.4f per item; whole library (%d) ~ $%.2f normal, ~ $%.2f batch\n",
 				model, len(ids), time.Since(start).Round(time.Second), in, out, per, total, per*float64(total), per*float64(total)/2)
 		}
+		// TAGCOMPARE_DUMP=dir also writes the pictures, prompts and Claude's tags, to test other taggers on
+		if dir := os.Getenv("TAGCOMPARE_DUMP"); dir != "" {
+			_ = os.MkdirAll(dir, 0o755)
+			system := app.tagSystem()
+			var items []map[string]any
+			for i, id := range ids {
+				req, err := app.prepareTag(id, system)
+				if err != nil {
+					continue
+				}
+				pic, _ := base64.StdEncoding.DecodeString(req.pic)
+				_ = os.WriteFile(filepath.Join(dir, fmt.Sprintf("%d.jpg", id)), pic, 0o644)
+				f, _ := app.DB.GetFile(id)
+				items = append(items, map[string]any{"id": id, "name": f.Name, "kind": f.Kind, "width": f.Width, "height": f.Height,
+					"text": req.text, "opus": results["claude-opus-5-5"][i].Tags, "haiku": results["claude-haiku-5-5"][i].Tags})
+			}
+			b, _ := json.MarshalIndent(map[string]any{"system": system, "items": items}, "", " ")
+			_ = os.WriteFile(filepath.Join(dir, "items.json"), b, 0o644)
+		}
 		for i := range ids {
 			o, h := results["claude-opus-5-5"][i], results["claude-haiku-5-5"][i]
 			fmt.Printf("\n%s\n  opus:  %s%v\n  haiku: %s%v\n", o.Name, strings.Join(o.Tags, ", "), errText(o.Err), strings.Join(h.Tags, ", "), errText(h.Err))
+		}
+		return
+	case "cull": // pick and reject photos from one day: Librarian cull YYYY-MM-DD
+		ids, err := app.DB.ids(`SELECT id FROM files WHERE kind = 'photo' AND trashed = 0 AND missing = 0 AND day = ? ORDER BY taken`, fl.Arg(0))
+		if err != nil {
+			fail(err)
+		}
+		start := time.Now()
+		p, r, err := app.Cull(ids, func() {})
+		if err != nil {
+			fail(err)
+		}
+		fmt.Printf("%d photos in %s: %d picks, %d rejects, %d neither\n", len(ids), time.Since(start).Round(time.Second), p, r, len(ids)-p-r)
+		reasons, _ := app.DB.db.Query(`SELECT verdict, reason, COUNT(*) FROM shots JOIN files ON files.id = shots.file_id WHERE files.day = ? GROUP BY 1, 2 ORDER BY 3 DESC`, fl.Arg(0))
+		for reasons.Next() {
+			var v, why string
+			var n int
+			_ = reasons.Scan(&v, &why, &n)
+			fmt.Printf("  %-7s %-40s %d\n", v, why, n)
+		}
+		reasons.Close()
+		return
+	case "shots": // measure photos and print the numbers: Librarian shots <day YYYY-MM-DD>
+		ids, err := app.DB.ids(`SELECT id FROM files WHERE kind = 'photo' AND trashed = 0 AND missing = 0 AND day = ? ORDER BY taken`, fl.Arg(0))
+		if err != nil {
+			fail(err)
+		}
+		start := time.Now()
+		n := 0
+		if err := app.measureShots(ids, func() { n++ }); err != nil {
+			fmt.Println("error:", err)
+		}
+		fmt.Printf("measured %d photos in %s\n", len(ids), time.Since(start).Round(time.Second))
+		shots, _ := app.DB.loadShots(ids)
+		fmt.Println("name\tsharp\tmean\tclipHi\tclipLo\taesthetic\tutility\tfaces\tfaceQ\teyesClosed\tminEye")
+		for _, id := range ids {
+			s := shots[id]
+			if s == nil {
+				continue
+			}
+			f, _ := app.DB.GetFile(id)
+			v := s.Vision
+			fmt.Printf("%s\t%.0f\t%.0f\t%.3f\t%.3f\t%.2f\t%v\t%d\t%.2f\t%d\t%.3f\n", f.Name, s.Sharp, s.Mean, s.ClipHi, s.ClipLo, v.Aesthetic, v.Utility, v.Faces, v.FaceQ, v.EyesClosed, v.MinEye)
 		}
 		return
 	case "similar": // list near-duplicate groups: Librarian similar [bits]
