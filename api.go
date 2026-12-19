@@ -505,6 +505,7 @@ func (a *App) hAutoTag(w http.ResponseWriter, r *http.Request) {
 		Auto   *bool   `json:"auto"`
 		Model  *string `json:"model"`
 		Cancel bool    `json:"cancel"`
+		Pull   bool    `json:"pull"` // download the local model
 		IDs    []int64 `json:"ids"`
 	}
 	if err := readJSON(r, &req); err != nil {
@@ -518,6 +519,12 @@ func (a *App) hAutoTag(w http.ResponseWriter, r *http.Request) {
 		}
 		if err := a.DB.SetSetting("autotag", v); err != nil {
 			httpErr(w, err, 500)
+			return
+		}
+	}
+	if req.Pull {
+		if err := a.StartPull(); err != nil {
+			httpErr(w, err, 409)
 			return
 		}
 	}

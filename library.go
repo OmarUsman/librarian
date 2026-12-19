@@ -166,6 +166,7 @@ func (a *App) ClearCache() error {
 
 // Close stops background work and closes the database.
 func (a *App) Close() {
+	defer stopOllama()
 	a.stop.Store(true)
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {

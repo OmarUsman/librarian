@@ -144,7 +144,7 @@ func main() {
 			fmt.Printf("added %s: %d points, %s – %s\n", t.Name, t.Points, time.Unix(t.Start, 0).Format(time.DateTime), time.Unix(t.End, 0).Format(time.DateTime))
 		}
 		fmt.Println("located from tracks:", app.InferLocations())
-	case "autotag": // tag untagged items with Claude and wait for the results: Librarian autotag [max]
+	case "autotag": // tag untagged items with the chosen model and wait for the results: Librarian autotag [max]
 		limit := 0
 		if fl.NArg() > 0 {
 			fmt.Sscan(fl.Arg(0), &limit)
@@ -153,7 +153,7 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
-		fmt.Printf("sending %d items to %s...\n", n, tagModel)
+		fmt.Printf("tagging %d items with %s...\n", n, app.tagModel())
 		for {
 			time.Sleep(5 * time.Second)
 			if j := app.Jobs.Snapshot()["autotag"]; j.Running {

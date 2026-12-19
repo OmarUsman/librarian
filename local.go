@@ -1,0 +1,285 @@
+package main
+
+// Auto-tagging on this computer, free and offline, with a small vision model
+// (Qwen 3.5 4B) run by Ollama (https://ollama.com). Librarian sends the same
+// picture and instructions it would send Claude to Ollama on localhost; nothing
+// leaves the machine. Ollama is started when needed if it is installed but not
+// running, and the model can be downloaded from the Auto-Tag sheet.
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+)
+
+// localModel is the on-device model offered in the Auto-Tag sheet.
+const localModel = "qwen3.5:4b"
+
+func isLocalModel(m string) bool { return m == localModel }
+
+func ollamaURL() string {
+	if h := os.Getenv("OLLAMA_HOST"); h != "" {
+		if !strings.HasPrefix(h, "http") {
+			h = "http://" + h
+		}
+		return strings.TrimRight(h, "/")
+	}
+	return "http://127.0.0.1:11434"
+}
+
+// ollamaBinary finds the ollama program, if it is installed.
+func ollamaBinary() string {
+	if p, err := exec.LookPath("ollama"); err == nil {
+		return p
+	}
+	var candidates []string
+	switch runtime.GOOS {
+	case "darwin":
+		candidates = []string{"/opt/homebrew/bin/ollama", "/usr/local/bin/ollama", "/Applications/Ollama.app/Contents/Resources/ollama"}
+	case "windows":
+		candidates = []string{filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Ollama", "ollama.exe")}
+	default:
+		candidates = []string{"/usr/local/bin/ollama", "/usr/bin/ollama"}
+	}
+	for _, c := range candidates {
+		if fileExists(c) {
+			return c
+		}
+	}
+	return ""
+}
+
+var ollamaClient = &http.Client{Timeout: 10 * time.Minute}
+
+func ollamaUp() bool {
+	c := http.Client{Timeout: 2 * time.Second}
+	r, err := c.Get(ollamaURL() + "/api/version")
+	if err != nil {
+		return false
+	}
+	r.Body.Close()
+	return r.StatusCode == 200
+}
+
+var (
+	ollamaMu   sync.Mutex
+	ollamaProc *exec.Cmd // an `ollama serve` Librarian started, stopped when it quits
+)
+
+// ensureOllama makes sure Ollama answers, starting it if it is installed.
+func ensureOllama() error {
+	if ollamaUp() {
+		return nil
+	}
+	bin := ollamaBinary()
+	if bin == "" {
+		return errors.New("Ollama isn't installed. Get it from ollama.com, then try again")
+	}
+	ollamaMu.Lock()
+	if ollamaProc == nil {
+		cmd := exec.Command(bin, "serve")
+		hideWindow(cmd)
+		if err := cmd.Start(); err != nil {
+			ollamaMu.Unlock()
+			return fmt.Errorf("couldn't start Ollama: %w", err)
+		}
+		ollamaProc = cmd
+		go func() { _ = cmd.Wait(); ollamaMu.Lock(); ollamaProc = nil; ollamaMu.Unlock() }()
+		log.Println("local tagging: started ollama serve")
+	}
+	ollamaMu.Unlock()
+	for i := 0; i < 40; i++ {
+		if ollamaUp() {
+			return nil
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	return errors.New("Ollama didn't start")
+}
+
+// stopOllama stops an Ollama that Librarian started itself.
+func stopOllama() {
+	ollamaMu.Lock()
+	defer ollamaMu.Unlock()
+	if ollamaProc != nil && ollamaProc.Process != nil {
+		_ = ollamaProc.Process.Kill()
+	}
+}
+
+// LocalStatus is shown in the Auto-Tag sheet.
+type LocalStatus struct {
+	Installed bool   `json:"installed"` // the ollama program was found or answers
+	Running   bool   `json:"running"`
+	Model     bool   `json:"model"` // the model is downloaded
+	Pulling   bool   `json:"pulling"`
+	Name      string `json:"name"`
+}
+
+func (a *App) localStatus() LocalStatus {
+	s := LocalStatus{Name: localModel, Running: ollamaUp()}
+	s.Installed = s.Running || ollamaBinary() != ""
+	if s.Running {
+		s.Model = ollamaHas(localModel)
+	}
+	if j, ok := a.Jobs.Get("pull"); ok {
+		s.Pulling = j.Running
+	}
+	return s
+}
+
+func ollamaHas(model string) bool {
+	body, _ := json.Marshal(map[string]string{"model": model})
+	r, err := http.Post(ollamaURL()+"/api/show", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return false
+	}
+	r.Body.Close()
+	return r.StatusCode == 200
+}
+
+// StartPull downloads the local model in the background.
+func (a *App) StartPull() error {
+	if err := ensureOllama(); err != nil {
+		return err
+	}
+	if !a.Jobs.Start("pull", "Downloading the local model") {
+		return errBusy
+	}
+	go func() {
+		err := pullModel(localModel, func(done, total int64) {
+			if total > 0 {
+				a.Jobs.SetTotal("pull", int(total>>20))
+				a.Jobs.SetDone("pull", int(done>>20))
+			}
+		})
+		a.Jobs.Finish("pull", nil, err)
+	}()
+	return nil
+}
+
+func pullModel(model string, progress func(done, total int64)) error {
+	body, _ := json.Marshal(map[string]any{"model": model, "stream": true})
+	r, err := (&http.Client{}).Post(ollamaURL()+"/api/pull", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	defer r.Body.Close()
+	sc := bufio.NewScanner(r.Body)
+	for sc.Scan() {
+		var m struct {
+			Status    string `json:"status"`
+			Error     string `json:"error"`
+			Total     int64  `json:"total"`
+			Completed int64  `json:"completed"`
+		}
+		if json.Unmarshal(sc.Bytes(), &m) != nil {
+			continue
+		}
+		if m.Error != "" {
+			return errors.New(m.Error)
+		}
+		if m.Total > 0 {
+			progress(m.Completed, m.Total)
+		}
+	}
+	return sc.Err()
+}
+
+// tagLocal tags items one at a time with the local model and saves the tags.
+func (a *App) tagLocal(ids []int64) (int, error) {
+	if err := ensureOllama(); err != nil {
+		return 0, err
+	}
+	if !ollamaHas(localModel) {
+		return 0, fmt.Errorf("the local model isn't downloaded yet: click Download in the Auto-Tag sheet")
+	}
+	a.Jobs.SetTotal("autotag", len(ids))
+	// small models copy whatever list they're shown, so the local model gets
+	// no list of existing tags, and a reminder of what the common ones mean
+	system := tagPrompt + localTagNote
+	ctx := a.tagContext()
+	tagged := 0
+	var firstErr error
+	for _, id := range ids {
+		if a.stop.Load() || a.tagStop.Load() {
+			break
+		}
+		req, err := a.prepareTag(id, system)
+		if err == nil {
+			var tags []string
+			if tags, err = ollamaTags(ctx, localModel, req); err == nil {
+				if err = a.DB.addAutoTags(id, cleanTags(tags)); err == nil {
+					err = a.DB.markTagged(id, time.Now().Unix())
+					tagged++
+				}
+			}
+		}
+		if err != nil && firstErr == nil && ctx.Err() == nil {
+			firstErr = err
+			log.Println("local tagging:", err)
+		}
+		a.Jobs.Inc("autotag")
+	}
+	if tagged > 0 {
+		firstErr = nil // some items failing shouldn't hide that the rest worked
+	}
+	return tagged, firstErr
+}
+
+const localTagNote = `
+
+Be literal and only tag what you can clearly see:
+- "selfie" only when the person is holding the camera themselves (arm's length, face close to the lens)
+- "group" only when three or more people are the subject together
+- "night" or "daytime" only for outdoor shots where the sky shows it
+- name the kind of building or place only when it is obvious; otherwise use a broader word ("building", "street", "indoors")`
+
+func ollamaTags(ctx context.Context, model string, req *tagRequest) ([]string, error) {
+	body, _ := json.Marshal(map[string]any{
+		"model": model, "stream": false, "think": false, "format": tagFormat,
+		"options": map[string]any{"temperature": 0, "num_ctx": 8192},
+		"messages": []map[string]any{
+			{"role": "system", "content": req.system},
+			{"role": "user", "content": req.text, "images": []string{req.pic}},
+		},
+	})
+	hreq, err := http.NewRequestWithContext(ctx, "POST", ollamaURL()+"/api/chat", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	hreq.Header.Set("Content-Type", "application/json")
+	r, err := ollamaClient.Do(hreq)
+	if err != nil {
+		return nil, err
+	}
+	defer r.Body.Close()
+	var out struct {
+		Message struct {
+			Content string `json:"content"`
+		} `json:"message"`
+		Error string `json:"error"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&out); err != nil {
+		return nil, err
+	}
+	if out.Error != "" {
+		return nil, errors.New(out.Error)
+	}
+	var t tagOut
+	if err := json.Unmarshal([]byte(out.Message.Content), &t); err != nil {
+		return nil, fmt.Errorf("unreadable answer from the local model")
+	}
+	return t.Tags, nil
+}

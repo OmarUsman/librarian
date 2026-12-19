@@ -73,3 +73,21 @@ func (j *Jobs) Snapshot() map[string]JobState {
 	}
 	return out
 }
+
+func (j *Jobs) SetDone(name string, n int) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if s, ok := j.m[name]; ok {
+		s.Done = n
+	}
+}
+
+func (j *Jobs) Get(name string) (JobState, bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	s, ok := j.m[name]
+	if !ok {
+		return JobState{}, false
+	}
+	return *s, true
+}

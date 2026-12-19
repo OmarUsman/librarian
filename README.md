@@ -103,14 +103,19 @@ Plain text works too: typing `iphone`, `60fps` or `4k` suggests the matching fil
 
 Plain text matches file names, folders, tags, captions and month names.
 
-### Auto-tagging with Claude
+### Auto-tagging
 
-**+ → Auto-Tag with Claude…** has Claude tag every untagged photo and video ("street", "food", "shanghai", "hotel"…). It needs an [Anthropic API key](https://platform.claude.com) in a `.env` file next to Librarian (`ANTHROPIC_API_KEY=…`) or in the environment. The `.env` file is ignored by git.
+**+ → Auto-Tag…** tags every untagged photo and video ("street", "food", "shanghai", "hotel"…). Pick the model in the sheet:
+
+- **Claude Opus 5.5 or Haiku 5.5** give the most specific tags (landmarks, signs, places). They need an [Anthropic API key](https://platform.claude.com) in a `.env` file next to Librarian (`ANTHROPIC_API_KEY=…`) or in the environment. The `.env` file is ignored by git.
+- **On this computer (Qwen 3.5)** is free and private: nothing leaves your machine. It runs Qwen 3.5 4B through [Ollama](https://ollama.com), at about 2–3 seconds an item on an Apple-silicon Mac. Install Ollama, then click **Download Model** in the sheet (about 4 GB, once). Librarian starts Ollama when it needs it. Its tags are shorter and a little less accurate than Claude's.
+
+With Claude:
 
 - **What is sent:** each photo's grid thumbnail, plus its date, camera and place. For a video, one picture of up to six frames: Librarian checks a tiny frame every 5 seconds and keeps only the ones that look different, so a long static shot costs one frame and a busy clip gets its distinct scenes. Your files are never changed or uploaded.
 - **Cost:** about half a cent an item on Claude Opus 5.5, or a fiftieth of a cent on Claude Haiku 5.5 (pick in the sheet). Runs of more than 25 items use the half-price Batch API and usually finish within an hour. You can quit Librarian meanwhile; it picks up the results when it next opens the library.
-- **Tags Claude adds** show with a ✦ and a dashed outline. Click one to keep it as your own, or × to remove it. Tick **Tag new imports automatically** to tag each import as it lands.
-- **Re-Tag with Claude** (right-click a selection) asks again; the new answer replaces Claude's earlier tags but keeps the ones you kept.
+- **Tags added automatically** show with a ✦ and a dashed outline. Click one to keep it as your own, or × to remove it. Tick **Tag new imports automatically** to tag each import as it lands.
+- **Re-Tag Automatically** (right-click a selection) asks again with the chosen model; the new answer replaces the earlier automatic tags but keeps the ones you kept.
 
 ### Near-duplicates
 

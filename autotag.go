@@ -31,7 +31,7 @@ const (
 )
 
 // Prices per million tokens (input, output) on the normal API; batches cost half.
-var tagPrices = map[string][2]float64{"claude-opus-5-5": {4, 20}, "claude-haiku-5-5": {0.10, 0.50}}
+var tagPrices = map[string][2]float64{"claude-opus-5-5": {4, 20}, "claude-haiku-5-5": {0.10, 0.50}, localModel: {0, 0}}
 
 func (a *App) tagModel() string {
 	if m := a.DB.Setting("tagmodel"); m != "" {
@@ -84,17 +84,18 @@ func (a *App) claude() (anthropic.Client, error) {
 
 // TagStatus is what the app shows about auto-tagging.
 type TagStatus struct {
-	HasKey  bool   `json:"has_key"`
-	Untaged int    `json:"untagged"` // items never sent
-	Tagged  int    `json:"tagged"`
-	Pending int    `json:"pending"` // items in batches still running
-	Batches int    `json:"batches"`
-	Auto    bool   `json:"auto"` // tag new imports automatically
-	Model   string `json:"model"`
+	HasKey  bool        `json:"has_key"`
+	Untaged int         `json:"untagged"` // items never sent
+	Tagged  int         `json:"tagged"`
+	Pending int         `json:"pending"` // items in batches still running
+	Batches int         `json:"batches"`
+	Auto    bool        `json:"auto"` // tag new imports automatically
+	Model   string      `json:"model"`
+	Local   LocalStatus `json:"local"`
 }
 
 func (a *App) TagStatus() TagStatus {
-	s := TagStatus{HasKey: apiKey(a.AppDir) != "", Model: a.tagModel(), Auto: a.DB.Setting("autotag") == "1"}
+	s := TagStatus{HasKey: apiKey(a.AppDir) != "", Model: a.tagModel(), Auto: a.DB.Setting("autotag") == "1", Local: a.localStatus()}
 	_ = a.DB.db.QueryRow(`SELECT COUNT(*) FROM files WHERE tagged = 0 AND trashed = 0 AND missing = 0 AND kind IN ('photo','video')`).Scan(&s.Untaged)
 	_ = a.DB.db.QueryRow(`SELECT COUNT(*) FROM files WHERE tagged > 0`).Scan(&s.Tagged)
 	_ = a.DB.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(files),0) FROM tag_batches`).Scan(&s.Batches, &s.Pending)
@@ -169,11 +170,20 @@ func (a *App) tagPicture(f *FileRow) ([]byte, error) {
 // StartAutoTag tags untagged items (at most limit; 0 = all), or exactly the
 // given ids, tagged before or not; new tags then replace Claude's old ones.
 func (a *App) StartAutoTag(limit int, only []int64) (int, error) {
-	client, err := a.claude()
-	if err != nil {
-		return 0, err
+	model := a.tagModel()
+	local := isLocalModel(model)
+	var client anthropic.Client
+	if !local {
+		var err error
+		if client, err = a.claude(); err != nil {
+			return 0, err
+		}
 	}
-	if !a.Jobs.Start("autotag", "Preparing pictures for Claude") {
+	label := "Preparing pictures for Claude"
+	if local {
+		label = "Tagging on this computer"
+	}
+	if !a.Jobs.Start("autotag", label) {
 		return 0, errBusy
 	}
 	a.tagStop.Store(false)
@@ -193,8 +203,13 @@ func (a *App) StartAutoTag(limit int, only []int64) (int, error) {
 		return 0, err
 	}
 	go func() {
+		if local {
+			n, err := a.tagLocal(ids)
+			a.Jobs.Finish("autotag", map[string]int{"tagged": n}, err)
+			return
+		}
 		if len(ids) <= tagDirectMax {
-			res, err := a.tagDirect(client, a.tagModel(), ids, true)
+			res, err := a.tagDirect(client, model, ids, true)
 			a.Jobs.Finish("autotag", map[string]int{"tagged": len(res)}, err)
 			return
 		}

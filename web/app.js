@@ -536,6 +536,7 @@ function renderSmart() {
 const TAG_MODELS = [
   { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', note: 'Most specific: landmarks, places, signs', per: 0.006 },
   { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', note: 'Much cheaper, more generic tags', per: 0.0002 },
+  { id: 'qwen3.5:4b', name: 'On this computer (Qwen 3.5)', note: 'Free and private, about 2–3 seconds an item, shorter tags', per: 0, local: true },
 ];
 async function openAutoTag() {
   if (S.imp || S.smartEdit || S.trk) return;
@@ -556,6 +557,8 @@ function renderAutoTag() {
   const model = TAG_MODELS.find(m => m.id === st.model) || TAG_MODELS[0];
   // small runs use the normal API (full price), big ones half-price batches
   const cost = n * model.per * (n > 25 ? 0.5 : 1);
+  const L = st.local || {};
+  const mins = s => s < 90 ? 'about a minute' : s < 3600 ? `about ${Math.round(s / 60)} minutes` : `about ${(s / 3600).toFixed(1)} hours`;
   const money = c => c < 0.01 ? 'under 1¢' : c < 1 ? `about ${Math.max(1, Math.round(c * 100))}¢` : `about $${c.toFixed(c < 10 ? 2 : 0)}`;
   const save = guarded(async body => { A.st = await api('/api/autotag', body); renderAutoTag(); });
   const modelSel = h('select', { class: 'popup', 'aria-label': 'Model', disabled: A.busy },
@@ -566,16 +569,37 @@ function renderAutoTag() {
   auto.addEventListener('change', () => save({ auto: auto.checked }));
 
   let summary;
-  if (!st.has_key) {
+  const pull = guarded(async () => {
+    A.busy = true; A.error = ''; renderAutoTag();
+    try { A.st = await api('/api/autotag', { pull: true }); } catch (e) { A.error = e.message; }
+    A.busy = false; renderAutoTag();
+    const tick = setInterval(async () => {
+      if (S.ag !== A) return clearInterval(tick);
+      A.st = await api('/api/autotag');
+      if (!A.st.local?.pulling) clearInterval(tick);
+      renderAutoTag();
+    }, 1000);
+  });
+  const ready = model.local ? L.model : st.has_key;
+  if (model.local && !L.installed) {
+    summary = h('div', { class: 'summary' }, h('div', { class: 'err', text: 'Ollama isn’t installed.' }),
+      h('div', { class: 'lbl', text: 'Local tagging runs through Ollama, a free app from ollama.com. Install it, then reopen this.' }));
+  } else if (model.local && !L.model) {
+    const pj = S.jobs.pull;
+    summary = h('div', { class: 'summary' },
+      h('div', { class: 'lbl', text: L.pulling ? `Downloading the model${pj?.total ? `: ${(pj.done / 1024).toFixed(1)} of ${(pj.total / 1024).toFixed(1)} GB` : '…'}` : 'The model (about 4 GB) needs to be downloaded once.' }),
+      L.pulling ? null : h('div', {}, h('button', { class: 'btn', text: 'Download Model', disabled: A.busy, onclick: pull })),
+      A.error ? h('div', { class: 'err', text: A.error }) : null);
+  } else if (!model.local && !st.has_key) {
     summary = h('div', { class: 'summary' }, h('div', { class: 'err', text: 'No Anthropic API key found.' }),
       h('div', { class: 'lbl', text: 'Put ANTHROPIC_API_KEY=… in a .env file next to Librarian (or set it in the environment), then reopen this.' }));
   } else {
     summary = h('div', { class: 'summary' },
       h('div', { class: 'nums' },
         h('div', {}, h('div', { class: 'num', text: n.toLocaleString() }), h('div', { class: 'lbl', text: 'not tagged yet' })),
-        h('div', {}, h('div', { class: 'num', text: st.tagged.toLocaleString() }), h('div', { class: 'lbl', text: 'tagged by Claude' })),
+        h('div', {}, h('div', { class: 'num', text: st.tagged.toLocaleString() }), h('div', { class: 'lbl', text: 'tagged' })),
         h('div', {}, h('div', { class: 'num', text: st.pending.toLocaleString() }), h('div', { class: 'lbl', text: 'in progress' }))),
-      n ? h('div', { class: 'months', text: `${model.note}. Estimated cost: ${money(cost)}${n > 25 ? ' with half-price batches, usually done within an hour' : ''}.` }) : null,
+      n ? h('div', { class: 'months', text: model.local ? `${model.note}. Nothing leaves this computer. ${n.toLocaleString()} items take ${mins(n * 2.6)}.` : `${model.note}. Estimated cost: ${money(cost)}${n > 25 ? ' with half-price batches, usually done within an hour' : ''}.` }) : null,
       A.error ? h('div', { class: 'err', text: A.error }) : null);
   }
   const running = S.jobs.autotag?.running || st.pending > 0;
@@ -593,8 +617,10 @@ function renderAutoTag() {
     renderAutoTag();
   });
   $('#sheet').replaceChildren(
-    h('div', {}, h('h2', { text: 'Auto-Tag with Claude' }),
-      h('p', { text: 'Claude looks at each photo, and at one frame per scene of each video, and adds tags like “street”, “food” or “shanghai”. Tags it adds are marked with ✦: click one to keep it as your own, or × to remove it. Small previews, dates, cameras and locations are sent to Anthropic; your files aren’t changed.' })),
+    h('div', {}, h('h2', { text: 'Auto-Tag' }),
+      h('p', { text: model.local
+        ? 'A small model on this computer looks at each photo, and at one frame per scene of each video, and adds tags like “street”, “food” or “night”. Tags it adds are marked with ✦: click one to keep it as your own, or × to remove it. Nothing is sent anywhere, and your files aren’t changed.'
+        : 'Claude looks at each photo, and at one frame per scene of each video, and adds tags like “street”, “food” or “shanghai”. Tags it adds are marked with ✦: click one to keep it as your own, or × to remove it. Small previews, dates, cameras and locations are sent to Anthropic; your files aren’t changed.' })),
     h('div', { class: 'form' },
       h('label', { text: 'Model' }), h('div', {}, modelSel),
       h('label', {}), h('label', { class: 'check', for: 'agAuto' }, auto, h('span', { text: 'Tag new imports automatically' }))),
@@ -602,7 +628,7 @@ function renderAutoTag() {
     h('div', { class: 'sheet-buttons' },
       h('button', { class: 'btn', text: 'Close', onclick: closeAutoTag }),
       running ? h('button', { class: 'btn', text: 'Stop Tagging', disabled: A.busy, onclick: cancel }) : null,
-      running ? null : h('button', { class: 'btn primary', text: n ? `Tag ${plural(n, 'Item')}` : 'Everything is tagged', disabled: A.busy || !n || !st.has_key || st.pending > 0, onclick: start })));
+      running ? null : h('button', { class: 'btn primary', text: n ? `Tag ${plural(n, 'Item')}` : 'Everything is tagged', disabled: A.busy || !n || !ready || st.pending > 0, onclick: start })));
 }
 async function openTracks() {
   if (S.imp || S.smartEdit) return;
@@ -1219,7 +1245,7 @@ const itemMenu = guarded(async (e, id) => {
     { id: 'reveal', label: NATIVE || S.config.platform === 'darwin' ? 'Show in Finder' : 'Show in Folder' },
     { sep: true },
     { id: 'tags', label: 'Add Tags…', key: 't' },
-    { id: 'retag', label: files.some(f => f.at?.length) ? 'Re-Tag with Claude' : 'Tag with Claude' },
+    { id: 'retag', label: files.some(f => f.at?.length) ? 'Re-Tag Automatically' : 'Tag Automatically' },
     { id: 'cull', label: 'Find Best Shots', disabled: files.filter(f => f.k === 'photo').length < 2 },
     { sep: true },
     { id: 'copy', label: many ? 'Copy Paths' : 'Copy Path', key: 'c', mods: 'cmd+alt' },
@@ -2120,7 +2146,7 @@ function wire() {
   $('#btnAdd').innerHTML = icon('plus', 19, 1.7);
   $('#btnAdd').addEventListener('click', async e => {
     const r = e.currentTarget.getBoundingClientRect();
-    const id = await popupMenu([{ id: 'media', label: 'Import Photos & Videos…' }, { id: 'tracks', label: 'GPS Tracks…' }, { sep: true }, { id: 'autotag', label: 'Auto-Tag with Claude…' }], r.left, r.bottom + 4);
+    const id = await popupMenu([{ id: 'media', label: 'Import Photos & Videos…' }, { id: 'tracks', label: 'GPS Tracks…' }, { sep: true }, { id: 'autotag', label: 'Auto-Tag…' }], r.left, r.bottom + 4);
     if (id === 'media') openImport();
     else if (id === 'tracks') openTracks();
     else if (id === 'autotag') openAutoTag();
