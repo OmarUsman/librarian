@@ -575,3 +575,11 @@ button.path:hover:not(:disabled) { background: rgba(255, 255, 255, 0.09); }
 }
 .live-btn span { display: flex; }
 .live-btn:hover, .live-btn.on { background: rgba(60, 60, 64, 0.85); color: #fff; }
+
+/* native video (Mac app): the picture is drawn by the app under the page, so
+   the page keeps that spot (and the viewer around it) see-through */
+html.nv #app { visibility: hidden; }
+html.nv, html.nv body, html.nv #viewer { background: transparent !important; }
+.vp.native { background: transparent; }
+.vp-surface { width: 100%; height: 100%; cursor: pointer; background: center / 100% 100% no-repeat; }
+.vp.native.idle .vp-surface { cursor: none; }

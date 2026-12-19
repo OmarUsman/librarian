@@ -4,7 +4,7 @@ package main
 
 /*
 #cgo CFLAGS: -fobjc-arc
-#cgo LDFLAGS: -framework Cocoa -framework WebKit
+#cgo LDFLAGS: -framework Cocoa -framework WebKit -framework AVFoundation -framework CoreMedia -framework QuartzCore
 #include <stdlib.h>
 
 void runApp(const char *url, int welcome);

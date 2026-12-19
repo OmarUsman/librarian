@@ -36,6 +36,10 @@ The list of libraries you've opened is kept per computer, in `~/Library/Applicat
 
 Move to Trash (Delete) only hides an item in the app. Empty Trash moves the files to the Finder Trash on Mac, and deletes them on Windows.
 
+## Video playback
+
+In the Mac app, videos play in the Mac's own player (AVPlayer, the same one QuickTime uses), so 4K 60 fps HEVC from an iPhone starts at once and plays smoothly. The page draws its controls over it. If the Mac's player can't open a file, it plays in the web player instead, converting it on the fly if needed. Windows and the browser always use the web player.
+
 ## Live Photos
 
 An iPhone Live Photo is two files with the same name: the photo (`IMG_1234.HEIC`) and a clip of up to about 3 seconds (`IMG_1234.MOV`). Librarian pairs them by name and folder and shows the pair as one item with a Live badge. Rest the pointer on it in the grid to see it move. In the viewer, point at **LIVE** or press L to play it with sound. Tagging, captions, Trash and restore always act on both files, the clip is left out of Similar and auto-tagging, and `has:live` finds them all. The files on disk stay as they are.

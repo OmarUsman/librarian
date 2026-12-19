@@ -6,6 +6,7 @@
 // dragging the window from the page's toolbar.
 #import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
+#import "video_darwin.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -19,6 +20,7 @@ extern void goShowLibrary(void);
 @property (copy) NSString *url;
 @property (copy) NSString *picked; // id chosen in a popup menu
 @property BOOL welcome;            // small fixed window while no library is open
+@property (strong) LibVideo *video; // native video under the page (video_darwin.m)
 @end
 
 static LibrarianApp *librarian;
@@ -88,7 +90,15 @@ static NSString *accentScript(void) {
 	web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 	web.UIDelegate = self;
 	[web setValue:@NO forKey:@"drawsBackground"]; // no white flash while loading
-	w.contentView = web;
+	// the page sits over a view that shows native video through it
+	LibFlipView *root = [[LibFlipView alloc] initWithFrame:w.contentView.bounds];
+	LibFlipView *host = [[LibFlipView alloc] initWithFrame:root.bounds];
+	host.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+	[root addSubview:host];
+	web.frame = root.bounds;
+	[root addSubview:web];
+	w.contentView = root;
+	self.video = [[LibVideo alloc] initWithHost:host web:web];
 	[web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:self.url]]];
 
 	self.window = w;
@@ -158,7 +168,7 @@ static NSString *accentScript(void) {
 // ---- menu bar actions ----
 
 - (void)showLibrary:(id)sender { goShowLibrary(); }
-- (void)reloadPage:(id)sender { [self.web reload]; }
+- (void)reloadPage:(id)sender { [self.video stop]; [self.web reload]; }
 
 // Menu items tagged with a command name run librarian.command(name) in the page.
 - (void)pageCommand:(NSMenuItem *)sender {
@@ -172,7 +182,12 @@ static NSString *accentScript(void) {
 	replyHandler:(void (^)(id, NSString *))reply {
 	NSDictionary *m = [msg.body isKindOfClass:[NSDictionary class]] ? msg.body : @{};
 	NSString *cmd = m[@"cmd"];
-	if ([cmd isEqual:@"drag"]) {
+	if ([cmd hasPrefix:@"video"]) {
+		reply([self.video handle:m], nil);
+	} else if ([cmd isEqual:@"fullscreen"]) {
+		[self.window toggleFullScreen:nil];
+		reply(nil, nil);
+	} else if ([cmd isEqual:@"drag"]) {
 		NSEvent *e = [NSApp currentEvent];
 		if (e.type == NSEventTypeLeftMouseDown) [self.window performWindowDragWithEvent:e];
 		reply(nil, nil);

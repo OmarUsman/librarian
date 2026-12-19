@@ -1183,8 +1183,11 @@ async function turnItems(ids, deg, undoing) {
   }
   if (S.lb !== null && ids.includes(S.lb)) {
     const f = S.byId.get(S.lb), box = $('#viewer .v-media');
-    const el = box && (box.querySelector('.vp video') || box.querySelector(':scope > img'));
-    if (el) { turnMedia(el, f); box.querySelector('.vp')?.classList.toggle('sideways', (f.ro || 0) % 180 !== 0); }
+    if (VP?.native && VP.f.id === f.id) VP.relayout();
+    else {
+      const el = box && (box.querySelector('.vp video') || box.querySelector(':scope > img'));
+      if (el) { turnMedia(el, f); box.querySelector('.vp')?.classList.toggle('sideways', (f.ro || 0) % 180 !== 0); }
+    }
     renderViewer(false);
   }
   renderInspector();
@@ -1836,6 +1839,7 @@ function closeViewer() {
     $(`#grid .tile[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' });
   }
   S.lbList = null; S.lbMarked = false;
+  VP?.close?.();
   const v = $('#viewer'); v.hidden = true; v.replaceChildren();
 }
 // Delete in the viewer: trash (or, in Trash, put back) the open item and show the next one
@@ -1872,6 +1876,7 @@ function renderViewer(media) {
     h('button', { class: 'icon-btn', 'aria-label': 'Show in Finder', title: 'Show in Finder', html: icon('folder'), onclick: () => reveal(f.id) }));
   let stage = $('.v-stage', v);
   if (media || !stage) {
+    VP?.close?.();
     const box = h('div', { class: 'v-media' });
     // its size, for turning a picture sideways to fit (see .sideways)
     new ResizeObserver(() => { box.style.setProperty('--bw', `${box.clientWidth}px`); box.style.setProperty('--bh', `${box.clientHeight}px`); }).observe(box);
@@ -1940,8 +1945,81 @@ let VP = null; // the open player, for keyboard shortcuts
 // Picture the browser can decode, with sound it can't (Sony PCM): stream it with
 // only the audio converted (see stream.go), so it starts at once.
 const canStream = f => (f.vc === 'h264' && /^yuvj?420p$/.test(f.pf)) || (f.vc === 'hevc' && /^yuv420p(10le)?$/.test(f.pf));
+// ============ native video (Mac app) ============
+// In the Mac app a video plays in the Mac's own player (AVPlayer, as in
+// QuickTime), drawn under the page: the web view's <video> stutters on 4K
+// 60 fps HEVC. The page leaves that spot see-through, keeps its controls on
+// top, and tells the app where the picture goes (video_darwin.m). NativeVideo
+// looks enough like a <video> element for the player below to drive either.
+let NVcur = null;
+window.__nv = (st, token) => { if (NVcur && NVcur.token === token) NVcur._state(st); };
+class NativeVideo extends EventTarget {
+  constructor(f) {
+    super();
+    this.f = f; this.token = Math.random();
+    // stands where the picture is: takes the clicks, shows the thumbnail until the first frame
+    this.el = h('div', { class: 'vp-surface' });
+    if (!((f.ro || 0) % 180)) { this.el.style.backgroundImage = `url("${thumbURL(f)}")`; if (f.ro) this.el.style.transform = `rotate(${f.ro}deg)`; }
+    this.paused = true; this.ended = false; this.duration = NaN; this.currentSrc = '';
+    this.videoWidth = 0; this.videoHeight = 0;
+    this._t = 0; this._buf = 0; this._volume = 1; this._muted = false; this._rate = 1; this._held = 0;
+    this.buffered = { length: 1, end: () => this._buf };
+  }
+  open() {
+    NVcur = this; this.currentSrc = 'native';
+    document.documentElement.classList.add('nv');
+    return nat({ cmd: 'videoOpen', path: `${S.config.library}/${this.f.p}`, token: this.token, volume: this._volume, muted: this._muted, rate: this._rate, autoplay: true, bg: '#0b0b0c' })
+      .then(ok => { if (!ok) this._fail('Couldn’t open the file'); }, e => this._fail(e.message || String(e)));
+  }
+  close() {
+    if (NVcur !== this) return;
+    NVcur = null;
+    document.documentElement.classList.remove('nv');
+    nat({ cmd: 'videoClose' });
+  }
+  place(r, turn) { if (NVcur === this) nat({ cmd: 'videoRect', x: r.left, y: r.top, w: r.width, h: r.height, turn }); }
+  _ctl(op, v) { if (NVcur === this) nat({ cmd: 'videoCtl', op, v }); }
+  _emit(type) { this.dispatchEvent(new Event(type)); }
+  _fail(m) { if (this._err) return; this._err = m; this.error = { message: m }; this._emit('error'); }
+  _state(s) {
+    if (s.error) return this._fail(s.error);
+    const now = performance.now();
+    if (s.ready && !this._ready) {
+      this._ready = true; this.duration = s.dur || this.f.du; this.videoWidth = s.w; this.videoHeight = s.h;
+      this._emit('loadedmetadata'); this._emit('loadeddata'); this._emit('canplay');
+    }
+    if (s.shown && !this._shown) { this._shown = true; this.el.style.backgroundImage = ''; this.el.style.transform = ''; }
+    if (s.w && (s.w !== this.videoWidth || s.h !== this.videoHeight)) { this.videoWidth = s.w; this.videoHeight = s.h; this._emit('resize'); }
+    if (s.dur && s.dur !== this.duration) this.duration = s.dur;
+    // right after a seek the player still reports the old time for a moment
+    if (this._seekAt && (Math.abs(s.t - this._t) < 0.3 || now - this._seekAt > 1500)) this._seekAt = 0;
+    if (!this._seekAt && s.t !== this._t) { this._t = s.t; this._emit('timeupdate'); }
+    if (s.buf !== this._buf) { this._buf = s.buf; this._emit('progress'); }
+    if (now - this._held > 400) {
+      const paused = !(s.rate > 0);
+      if (paused !== this.paused) { this.paused = paused; this._emit(paused ? 'pause' : 'play'); }
+    }
+    if (s.waiting && !this._wait) this._emit('waiting');
+    if (!s.waiting && this._wait && !this.paused) this._emit('playing');
+    this._wait = s.waiting;
+    if (s.ended && !this.ended) { this.ended = true; this._emit('ended'); } else if (!s.ended) this.ended = false;
+  }
+  get currentTime() { return this._t; }
+  set currentTime(t) { this._t = t; this._seekAt = performance.now(); this._ctl('seek', t); this._emit('timeupdate'); }
+  play() { this._held = performance.now(); this._ctl('play'); if (this.paused) { this.paused = false; this._emit('play'); } return Promise.resolve(); }
+  pause() { this._held = performance.now(); this._ctl('pause'); if (!this.paused) { this.paused = true; this._emit('pause'); } }
+  get volume() { return this._volume; }
+  set volume(v) { this._volume = v; this._ctl('volume', v); this._emit('volumechange'); }
+  get muted() { return this._muted; }
+  set muted(v) { this._muted = !!v; this._ctl('muted', !!v); this._emit('volumechange'); }
+  get playbackRate() { return this._rate; }
+  set playbackRate(r) { this._rate = r; this._ctl('rate', r); }
+}
+S.noNative = new Set(); // videos the Mac's player couldn't open: these use the web player
 function videoPlayer(f) {
-  const vid = h('video', { playsinline: true, autoplay: true, preload: 'auto', poster: thumbURL(f) });
+  const native = NATIVE && !S.noNative.has(f.id);
+  const vid = native ? new NativeVideo(f) : h('video', { playsinline: true, autoplay: true, preload: 'auto', poster: thumbURL(f) });
+  const surface = native ? vid.el : vid;
   const msg = h('div', { class: 'v-msg', hidden: true });
   const P = { f, vid, offset: 0, stream: false, dur: f.du || 0 };
   const saved = JSON.parse(localStorage.getItem('player') || '{}');
@@ -1965,10 +2043,9 @@ function videoPlayer(f) {
     playBtn, backBtn, fwdBtn,
     h('div', { class: 'vp-seek' }, time, h('div', { class: 'vp-row' }, track, hover), left),
     speedBtn, h('div', { class: 'vp-volbox' }, muteBtn, volume), fullBtn);
-  const el = h('div', { class: 'vp' }, vid, spinner, big, bar, msg);
-  P.el = el;
-  turnMedia(vid, f);
-  el.classList.toggle('sideways', (f.ro || 0) % 180 !== 0);
+  const el = h('div', { class: 'vp' + (native ? ' native' : '') }, surface, spinner, big, bar, msg);
+  P.el = el; P.native = native;
+  if (!native) { turnMedia(vid, f); el.classList.toggle('sideways', (f.ro || 0) % 180 !== 0); }
 
   const now = () => P.offset + (vid.currentTime || 0);
   const total = () => (isFinite(vid.duration) && !P.stream && vid.duration > 0 ? vid.duration : P.dur);
@@ -1997,7 +2074,7 @@ function videoPlayer(f) {
   };
   P.nudge = d => P.seek(now() + d);
   P.mute = () => { vid.muted = !vid.muted; if (!vid.muted && vid.volume === 0) vid.volume = 0.5; };
-  P.full = () => (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.()).catch?.(() => {});
+  P.full = native ? () => nat({ cmd: 'fullscreen' }) : () => (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen?.()).catch?.(() => {});
 
   // scrubbing
   const at = e => { const r = track.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * total(); };
@@ -2017,8 +2094,8 @@ function videoPlayer(f) {
   track.addEventListener('mouseleave', () => { hover.hidden = true; });
 
   playBtn.onclick = P.toggle; big.onclick = P.toggle;
-  vid.addEventListener('click', P.toggle);
-  vid.addEventListener('dblclick', P.full);
+  surface.addEventListener('click', P.toggle);
+  surface.addEventListener('dblclick', P.full);
   muteBtn.onclick = P.mute; fullBtn.onclick = P.full;
   backBtn.onclick = () => P.nudge(-10); fwdBtn.onclick = () => P.nudge(10);
   speedBtn.onclick = () => { const r = SPEEDS[(SPEEDS.indexOf(vid.playbackRate) + 1) % SPEEDS.length] || 1; vid.playbackRate = r; speedBtn.textContent = `${r}×`; speedBtn.classList.toggle('on', r !== 1); };
@@ -2045,6 +2122,31 @@ function videoPlayer(f) {
   el.addEventListener('mousemove', wake); el.addEventListener('mouseleave', () => { if (!vid.paused) el.classList.add('idle'); });
   vid.addEventListener('play', wake);
 
+  if (native) {
+    // size the see-through spot to the picture, and keep the app's picture on it
+    let ro = null;
+    P.relayout = () => {
+      const box = el.parentElement;
+      if (!box || !el.isConnected) return;
+      let dw = vid.videoWidth || f.w || 16, dh = vid.videoHeight || f.h || 9;
+      const t = f.ro || 0;
+      if (t % 180) [dw, dh] = [dh, dw];
+      const sc = Math.min(box.clientWidth / dw, box.clientHeight / dh, 1);
+      el.style.width = `${Math.round(dw * sc)}px`; el.style.height = `${Math.round(dh * sc)}px`;
+      vid.place(el.getBoundingClientRect(), t);
+    };
+    P.close = () => { ro?.disconnect(); vid.close(); };
+    vid.addEventListener('resize', P.relayout);
+    vid.addEventListener('loadedmetadata', P.relayout);
+    // it couldn't open it: play it in the page instead
+    vid.addEventListener('error', () => { if (S.lb !== f.id) return; S.noNative.add(f.id); P.close(); renderViewer(true); });
+    requestAnimationFrame(() => { if (!el.parentElement) return; ro = new ResizeObserver(P.relayout); ro.observe(el.parentElement); P.relayout(); });
+    vid.open();
+    spinner.hidden = false;
+    VP = P;
+    state(); paint();
+    return [el];
+  }
   // pick how to play it
   let fell = false;
   const fallback = () => {
@@ -2678,6 +2780,7 @@ function wire() {
 
 (async function main() {
   setZoom(S.tile);
+  if (NATIVE) nat({ cmd: 'videoClose' }).catch(() => {}); // a video left playing before a reload
   if (localStorage.getItem('inspector') === '0') toggleInspector(false);
   if (localStorage.getItem('sidebar') === '0') toggleSidebar(false);
   wire();
