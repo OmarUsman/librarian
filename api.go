@@ -301,6 +301,7 @@ func (a *App) hUpdateFiles(w http.ResponseWriter, r *http.Request) {
 		IDs    []int64 `json:"ids"`
 		Rating *int    `json:"rating"`
 		Note   *string `json:"note"`
+		Turn   *int    `json:"turn"` // rotate by this many degrees (a multiple of 90)
 	}
 	if err := readJSON(r, &req); err != nil {
 		httpErr(w, err, 400)
@@ -310,8 +311,12 @@ func (a *App) hUpdateFiles(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, errors.New("rating must be 0-5"), 400)
 		return
 	}
+	if req.Turn != nil && *req.Turn%90 != 0 {
+		httpErr(w, errors.New("turn must be a multiple of 90"), 400)
+		return
+	}
 	req.IDs = a.DB.withLive(req.IDs)
-	if err := a.DB.UpdateFiles(req.IDs, req.Rating, req.Note); err != nil {
+	if err := a.DB.UpdateFiles(req.IDs, req.Rating, req.Note, req.Turn); err != nil {
 		httpErr(w, err, 500)
 		return
 	}

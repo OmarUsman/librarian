@@ -171,6 +171,8 @@ claude mcp add librarian -- /Volumes/MyDrive/Librarian/Librarian.app/Contents/Ma
 | Arrows | Move selection (Shift extends) |
 | T | Add tags |
 | Delete | Move the selected or open items to Trash (Put Back in Trash) |
+| R / Shift+R | Rotate the selected or open item right / left, for a photo or video that shows sideways or upside down. The turn is saved in the library and the file isn't changed |
+| Cmd+Z (Ctrl+Z) | Undo the last move to or out of Trash, or the last rotation |
 | L (in the viewer) | Play the Live Photo's motion |
 | X (in the viewer) | Select or unselect the open item; close the viewer and press Delete to trash all of them |
 | Space (with several selected) | Open the viewer on just the selected items, for a second pass |

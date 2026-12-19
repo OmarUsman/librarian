@@ -92,6 +92,8 @@ const ICONS = {
   search: 'M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-4-4',
   import: 'M12 4v11M7 10l5 5 5-5M5 20h14',
   info: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 11v6M12 7.5h.01',
+  // Lucide rotate-cw
+  rotate: 'M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5',
   folder: 'M3 6.5h6l2 2h10v10.5H3z',
   folderOpen: 'M3 19V6.5h6l2 2h8v2.5M3 19l3-8h16l-3 8z',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
@@ -561,12 +563,36 @@ const emptyTrash = guarded(async () => {
   const where = NATIVE || S.config.platform === 'darwin' ? 'They go to the Trash in Finder, where you can still get them back until you empty it there.' : 'This deletes the files from the drive and can’t be undone.';
   if (!confirm(`Remove ${plural(n, 'item')} from the library? ${where}`)) return;
   const r = await api('/api/trash/empty', {});
+  UNDO.length = 0; // those files are gone from the library now
   await load();
   if (r.errors && r.errors.length) toast(`${r.errors.length} couldn’t be removed: ${r.errors[0]}`, true);
   else toast(`Removed ${plural(r.removed, 'item')}`);
 });
-const setTrash = guarded(async (ids, on) => {
+// ---- undo (Cmd/Ctrl+Z): moving to or out of Trash, and rotating ----
+const UNDO = [];
+function pushUndo(what, run) { UNDO.push({ what, run }); if (UNDO.length > 50) UNDO.shift(); }
+const undo = guarded(async () => {
+  const u = UNDO.pop();
+  if (!u) return toast('Nothing to undo');
+  await u.run();
+});
+// Undoing a delete: the items come back where they were, selected (and open
+// again, if the viewer was showing one of them).
+async function untrash(ids, on, lb) {
   await api('/api/trash', { ids, on });
+  for (const id of ids) { const f = S.byId.get(id); if (f) f.x = on ? Date.now() / 1000 : 0; }
+  const back = ids.filter(id => S.byId.has(id));
+  if (lb != null && S.lb != null && back.includes(lb)) S.lb = lb;
+  S.sel = new Set(back); S.anchor = back[0] ?? null;
+  renderAll(true);
+  if (S.lb != null) renderViewer(true);
+  else if (back.length) $(`#grid .tile[data-id="${back[0]}"]`)?.scrollIntoView({ block: 'center' });
+  toast(on ? `Moved ${plural(ids.length, 'item')} back to Trash` : `Put back ${plural(ids.length, 'item')}`);
+}
+const setTrash = guarded(async (ids, on) => {
+  const lb = S.lb;
+  await api('/api/trash', { ids, on });
+  pushUndo(on ? 'Move to Trash' : 'Put Back', () => untrash(ids, !on, lb));
   for (const id of ids) { const f = S.byId.get(id); if (f) { f.x = on ? Date.now() / 1000 : 0; f.c = Math.floor(Date.now() / 1000); } }
   // in the grid, the deleted tiles just leave (the rest stays where it is) and
   // the next item becomes the selection, so you can keep going with the keyboard
@@ -581,7 +607,7 @@ const setTrash = guarded(async (ids, on) => {
   if (next != null && !S.sel.size) { S.sel = new Set([next]); S.anchor = next; }
   if (S.lb || !removeTiles(gone)) renderAll(true);
   if (next != null) $(`#grid .tile[data-id="${next}"]`)?.scrollIntoView({ block: 'nearest' });
-  toast(on ? `Moved ${plural(ids.length, 'item')} to Trash` : `Put back ${plural(ids.length, 'item')}`);
+  toast(on ? `Moved ${plural(ids.length, 'item')} to Trash · ${NATIVE || S.config.platform === 'darwin' ? '⌘' : 'Ctrl+'}Z to undo` : `Put back ${plural(ids.length, 'item')}`);
 });
 
 // ---- smart folder editor (a sheet like Import) ----
@@ -1109,6 +1135,7 @@ function tile(f) {
   const img = h('img', { loading: 'lazy', decoding: 'async', alt: '', draggable: 'false' });
   img.onerror = () => { el.classList.add('broken'); img.remove(); };
   img.src = thumbURL(f);
+  turnImg(img, f, 'cover');
   el.append(img);
   if (f.k === 'video') el.append(h('span', { class: 'dur', text: fmtDur(f.du) }));
   if (f.lv) {
@@ -1118,6 +1145,51 @@ function tile(f) {
   }
   return el;
 }
+// ============ rotation ============
+// Some files say they're the wrong way up (a phone pointed at the ground when
+// recording started). Turning one is remembered in the library and applied
+// wherever it's shown; the file itself isn't changed.
+function turnImg(img, f, fit) {
+  const t = f.ro || 0;
+  if (!t) { img.style.transform = ''; return; }
+  const go = () => {
+    let sc = 1;
+    const bw = img.clientWidth, bh = img.clientHeight;
+    if (t % 180 && bw && bh) {
+      if (fit === 'cover') sc = Math.max(bw / bh, bh / bw);
+      else { const r = Math.min(bw / img.naturalWidth, bh / img.naturalHeight), dw = img.naturalWidth * r, dh = img.naturalHeight * r; sc = Math.min(1, bw / dh, bh / dw); }
+    }
+    img.style.transform = `rotate(${t}deg)${sc !== 1 ? ` scale(${sc.toFixed(3)})` : ''}`;
+  };
+  if (img.complete && img.naturalWidth) go(); else img.addEventListener('load', go, { once: true });
+}
+// in the viewer: the picture (or video) turned to fit the space it's in
+function turnMedia(el, f) {
+  const t = f.ro || 0;
+  el.style.transform = t ? `rotate(${t}deg)` : '';
+  el.classList.toggle('sideways', t % 180 !== 0);
+}
+async function turnItems(ids, deg, undoing) {
+  if (!ids.length) return;
+  await api('/api/files/update', { ids, turn: deg });
+  if (!undoing) pushUndo('Rotate', () => turnItems(ids, -deg, true));
+  for (const id of ids) {
+    const f = S.byId.get(id);
+    if (!f) continue;
+    f.ro = (((f.ro || 0) + deg) % 360 + 360) % 360;
+    const c = f.lv && S.clips.get(f.lv);
+    if (c) c.ro = f.ro;
+    document.querySelectorAll(`.tile[data-id="${id}"] > img`).forEach(img => turnImg(img, f, 'cover'));
+  }
+  if (S.lb !== null && ids.includes(S.lb)) {
+    const f = S.byId.get(S.lb), box = $('#viewer .v-media');
+    const el = box && (box.querySelector('.vp video') || box.querySelector(':scope > img'));
+    if (el) { turnMedia(el, f); box.querySelector('.vp')?.classList.toggle('sideways', (f.ro || 0) % 180 !== 0); }
+    renderViewer(false);
+  }
+  renderInspector();
+}
+
 // ============ Live Photos ============
 // The clip plays where the browser can (Mac app: always); elsewhere it streams
 // converted, like any other video.
@@ -1150,7 +1222,7 @@ function liveButton(f, box) {
     if (v) return;
     const img = box.querySelector('img');
     v = h('video', { class: 'live', playsinline: true, preload: 'auto' });
-    if (img) v.style.cssText = `left:${img.offsetLeft}px;top:${img.offsetTop}px;width:${img.offsetWidth}px;height:${img.offsetHeight}px`;
+    if (img) v.style.cssText = `left:${img.offsetLeft}px;top:${img.offsetTop}px;width:${img.offsetWidth}px;height:${img.offsetHeight}px;transform:${img.style.transform || 'none'}`;
     v.onended = v.onerror = stop;
     v.src = liveSrc(f);
     box.append(v);
@@ -1471,6 +1543,9 @@ const itemMenu = guarded(async (e, id) => {
     { sep: true },
     { id: 'copy', label: many ? 'Copy Paths' : 'Copy Path', key: 'c', mods: 'cmd+alt' },
     { sep: true },
+    { id: 'rotr', label: 'Rotate Right', key: 'r' },
+    { id: 'rotl', label: 'Rotate Left', key: 'r', mods: 'shift' },
+    { sep: true },
     { id: 'trash', label: 'Move to Trash', key: '⌫', mods: 'cmd' },
   ], e.clientX, e.clientY);
   if (!choice) return;
@@ -1490,6 +1565,8 @@ const itemMenu = guarded(async (e, id) => {
     if (NATIVE) await nat({ cmd: 'copy', text }); else await navigator.clipboard.writeText(text);
     toast(many ? 'Paths copied' : 'Path copied');
   } else if (choice === 'trash') setTrash(ids, true);
+  else if (choice === 'rotr') turnItems(ids, 90);
+  else if (choice === 'rotl') turnItems(ids, -90);
 });
 function focusTagInput() {
   if ($('#app').classList.contains('no-inspector')) toggleInspector(true);
@@ -1508,6 +1585,7 @@ function renderInspector() {
   if (one) {
     const img = h('img', { class: 'insp-preview', alt: '', title: 'Open (Space)', ondblclick: () => openViewer(one.id) });
     img.src = thumbURL(one);
+    turnImg(img, one, 'contain');
     kids.push(img, h('div', {}, h('div', { class: 'insp-name selectable', text: one.n }), h('div', { class: 'insp-sub', text: fmtLong(one) })));
   } else {
     kids.push(h('div', { class: 'insp-mosaic' }, files.slice(0, 9).map(f => h('img', { src: thumbURL(f), alt: '' }))),
@@ -1789,14 +1867,18 @@ function renderViewer(media) {
     h('button', { class: 'v-back', onclick: closeViewer, title: 'Back (Esc)' }, h('span', { html: icon('back', 18, 2) }), h('span', { text: viewTitle() })),
     h('div', { class: 'v-title', 'data-drag': true }, h('b', { text: f.n }), h('span', { text: `${fmtShort(f)} · ${(idx + 1).toLocaleString()} of ${list.length.toLocaleString()}${S.lbList ? ' selected' : ''}` })),
     markBtn,
+    h('button', { class: 'icon-btn', 'aria-label': 'Rotate', title: 'Rotate (R)', html: icon('rotate'), onclick: () => turnItems([f.id], 90) }),
     h('button', { class: 'icon-btn' + (S.lbInfo ? ' on' : ''), 'aria-label': 'Info', title: 'Info (I)', html: icon('info'), onclick: () => { S.lbInfo = !S.lbInfo; localStorage.setItem('lbInfo', S.lbInfo ? '1' : '0'); renderViewer(false); } }),
     h('button', { class: 'icon-btn', 'aria-label': 'Show in Finder', title: 'Show in Finder', html: icon('folder'), onclick: () => reveal(f.id) }));
   let stage = $('.v-stage', v);
   if (media || !stage) {
     const box = h('div', { class: 'v-media' });
+    // its size, for turning a picture sideways to fit (see .sideways)
+    new ResizeObserver(() => { box.style.setProperty('--bw', `${box.clientWidth}px`); box.style.setProperty('--bh', `${box.clientHeight}px`); }).observe(box);
     if (f.k === 'video') box.append(...videoPlayer(f));
     else {
       const img = h('img', { alt: f.n });
+      turnMedia(img, f);
       img.src = thumbURL(f);
       const full = new Image();
       full.onload = () => { if (S.lb === f.id) img.src = full.src; };
@@ -1834,7 +1916,9 @@ function renderViewer(media) {
   const strip = h('div', { class: 'v-strip' });
   for (let i = Math.max(0, idx - 8); i <= Math.min(list.length - 1, idx + 8); i++) {
     const g = S.byId.get(list[i]);
-    strip.append(h('img', { src: thumbURL(g), alt: '', class: [i === idx ? 'on' : '', S.sel.has(g.id) ? 'marked' : ''].join(' ').trim(), onclick: () => { S.lb = g.id; renderViewer(true); } }));
+    const si = h('img', { src: thumbURL(g), alt: '', class: [i === idx ? 'on' : '', S.sel.has(g.id) ? 'marked' : ''].join(' ').trim(), onclick: () => { S.lb = g.id; renderViewer(true); } });
+    turnImg(si, g, 'cover');
+    strip.append(si);
   }
   v.replaceChildren(top, stage, strip);
 }
@@ -1846,7 +1930,11 @@ const PI = {
   vol: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></svg>',
   mute: '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4z" fill="currentColor"/><path d="m22 9-6 6M16 9l6 6"/></svg>',
   full: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M16 21h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>',
+  // circular arrows with the seconds inside
+  back10: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.5-6M6 2.5V6h3.5"/><text x="12" y="15.3" text-anchor="middle" font-size="7.5" font-weight="700" fill="currentColor" stroke="none" font-family="-apple-system,system-ui,sans-serif">10</text></svg>',
+  fwd10: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 12a8.5 8.5 0 1 1-2.5-6M18 2.5V6h-3.5"/><text x="12" y="15.3" text-anchor="middle" font-size="7.5" font-weight="700" fill="currentColor" stroke="none" font-family="-apple-system,system-ui,sans-serif">10</text></svg>',
 };
+const SPEEDS = [1, 1.5, 2, 0.5];
 const fmtT = t => { t = Math.max(0, Math.floor(t || 0)); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = String(t % 60).padStart(2, '0'); return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`; };
 let VP = null; // the open player, for keyboard shortcuts
 // Picture the browser can decode, with sound it can't (Sony PCM): stream it with
@@ -1862,16 +1950,25 @@ function videoPlayer(f) {
   const played = h('div', { class: 'vp-played' }), buf = h('div', { class: 'vp-buf' }), knob = h('div', { class: 'vp-knob' });
   const track = h('div', { class: 'vp-track', role: 'slider', 'aria-label': 'Seek' }, h('div', { class: 'vp-rail' }, buf, played), knob);
   const hover = h('div', { class: 'vp-hover', hidden: true });
-  const time = h('span', { class: 'vp-time', text: `0:00 / ${fmtT(P.dur)}` });
-  const playBtn = h('button', { class: 'vp-btn', 'aria-label': 'Play', html: PI.play });
+  const time = h('span', { class: 'vp-time', text: '0:00' });
+  const left = h('span', { class: 'vp-time left', text: `-${fmtT(P.dur)}` });
+  const playBtn = h('button', { class: 'vp-btn play', 'aria-label': 'Play', html: PI.play });
+  const backBtn = h('button', { class: 'vp-btn', 'aria-label': 'Back 10 seconds', title: 'Back 10 s (J)', html: PI.back10 });
+  const fwdBtn = h('button', { class: 'vp-btn', 'aria-label': 'Forward 10 seconds', title: 'Forward 10 s (L)', html: PI.fwd10 });
   const muteBtn = h('button', { class: 'vp-btn', 'aria-label': 'Mute', html: vid.muted ? PI.mute : PI.vol });
   const volume = h('input', { type: 'range', class: 'vp-vol', min: 0, max: 1, step: 0.02, value: vid.muted ? 0 : vid.volume, 'aria-label': 'Volume' });
-  const fullBtn = h('button', { class: 'vp-btn', 'aria-label': 'Full screen', html: PI.full });
+  const speedBtn = h('button', { class: 'vp-btn vp-speed', 'aria-label': 'Playback speed', title: 'Playback speed', text: '1×' });
+  const fullBtn = h('button', { class: 'vp-btn', 'aria-label': 'Full screen', title: 'Full screen (F)', html: PI.full });
   const big = h('button', { class: 'vp-big', 'aria-label': 'Play', html: PI.big, hidden: true });
   const spinner = h('div', { class: 'vp-spin', hidden: true });
-  const bar = h('div', { class: 'vp-bar' }, h('div', { class: 'vp-row' }, track, hover), h('div', { class: 'vp-row' }, playBtn, time, h('span', { style: 'flex:1' }), muteBtn, volume, fullBtn));
+  const bar = h('div', { class: 'vp-bar' },
+    playBtn, backBtn, fwdBtn,
+    h('div', { class: 'vp-seek' }, time, h('div', { class: 'vp-row' }, track, hover), left),
+    speedBtn, h('div', { class: 'vp-volbox' }, muteBtn, volume), fullBtn);
   const el = h('div', { class: 'vp' }, vid, spinner, big, bar, msg);
   P.el = el;
+  turnMedia(vid, f);
+  el.classList.toggle('sideways', (f.ro || 0) % 180 !== 0);
 
   const now = () => P.offset + (vid.currentTime || 0);
   const total = () => (isFinite(vid.duration) && !P.stream && vid.duration > 0 ? vid.duration : P.dur);
@@ -1879,7 +1976,7 @@ function videoPlayer(f) {
     const d = total(), t = now();
     const pct = d ? Math.min(100, (t / d) * 100) : 0;
     played.style.width = `${pct}%`; knob.style.left = `${pct}%`;
-    time.textContent = `${fmtT(t)} / ${fmtT(d)}`;
+    time.textContent = fmtT(t); left.textContent = `-${fmtT(Math.max(0, d - t))}`;
     let b = 0;
     if (vid.buffered.length) b = P.offset + vid.buffered.end(vid.buffered.length - 1);
     buf.style.width = `${d ? Math.min(100, (b / d) * 100) : 0}%`;
@@ -1908,7 +2005,7 @@ function videoPlayer(f) {
     track.setPointerCapture(e.pointerId); el.classList.add('scrub');
     const wasPlaying = !vid.paused;
     if (!P.stream) vid.pause();
-    const move = ev => { const t = at(ev); if (!P.stream) { vid.currentTime = t; paint(); } else { const pct = total() ? (t / total()) * 100 : 0; played.style.width = `${pct}%`; knob.style.left = `${pct}%`; time.textContent = `${fmtT(t)} / ${fmtT(total())}`; } };
+    const move = ev => { const t = at(ev); if (!P.stream) { vid.currentTime = t; paint(); } else { const pct = total() ? (t / total()) * 100 : 0; played.style.width = `${pct}%`; knob.style.left = `${pct}%`; time.textContent = fmtT(t); left.textContent = `-${fmtT(Math.max(0, total() - t))}`; } };
     move(e);
     track.onpointermove = move;
     track.onpointerup = ev => {
@@ -1923,6 +2020,9 @@ function videoPlayer(f) {
   vid.addEventListener('click', P.toggle);
   vid.addEventListener('dblclick', P.full);
   muteBtn.onclick = P.mute; fullBtn.onclick = P.full;
+  backBtn.onclick = () => P.nudge(-10); fwdBtn.onclick = () => P.nudge(10);
+  speedBtn.onclick = () => { const r = SPEEDS[(SPEEDS.indexOf(vid.playbackRate) + 1) % SPEEDS.length] || 1; vid.playbackRate = r; speedBtn.textContent = `${r}×`; speedBtn.classList.toggle('on', r !== 1); };
+  vid.addEventListener('loadedmetadata', () => { const r = parseFloat(speedBtn.textContent) || 1; if (vid.playbackRate !== r) vid.playbackRate = r; });
   volume.addEventListener('input', () => { vid.volume = +volume.value; vid.muted = vid.volume === 0; });
   vid.addEventListener('volumechange', () => {
     muteBtn.innerHTML = vid.muted || vid.volume === 0 ? PI.mute : PI.vol;
@@ -2458,6 +2558,7 @@ window.librarian = { command: name => COMMANDS[name] && COMMANDS[name]() };
 function onKey(e) {
   const typing = e.target.matches('input, textarea, select');
   const mod = e.metaKey || e.ctrlKey;
+  if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !typing && !e.target.isContentEditable && !welcomeOpen() && !$('#sheet:not([hidden])')) { e.preventDefault(); return undo(); }
   if (!NATIVE && mod) {
     const k = e.key.toLowerCase();
     if (k === 'i' && e.shiftKey) { e.preventDefault(); return COMMANDS.import(); }
@@ -2492,6 +2593,7 @@ function onKey(e) {
     else if (!mod && e.key.toLowerCase() === 'i') { S.lbInfo = !S.lbInfo; renderViewer(false); }
     else if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); trashOpen(); }
     else if (!mod && e.key.toLowerCase() === 'x') { e.preventDefault(); toggleMark(); }
+    else if (!mod && e.key.toLowerCase() === 'r') { e.preventDefault(); turnItems([S.lb], e.shiftKey ? -90 : 90); }
     else if (!mod && e.key.toLowerCase() === 'l') { const b = $('#viewer .v-media'); if (b?._live) { e.preventDefault(); b._live(); } }
     return;
   }
@@ -2511,6 +2613,7 @@ function onKey(e) {
   else if ((e.key === ' ' || e.key === 'Enter') && S.anchor !== null) { e.preventDefault(); openViewer(S.sel.size > 1 ? S.order.find(x => S.sel.has(x)) : S.anchor); }
   else if (e.key.startsWith('Arrow')) { e.preventDefault(); moveSel(e.key, e.shiftKey); }
   else if (!mod && e.key.toLowerCase() === 't' && S.sel.size) { e.preventDefault(); focusTagInput(); }
+  else if (!mod && e.key.toLowerCase() === 'r' && S.sel.size && S.view.type !== 'trash') { e.preventDefault(); turnItems([...S.sel], e.shiftKey ? -90 : 90); }
   else if (!mod && e.key.toLowerCase() === 'h' && S.view.type === 'places') { e.preventDefault(); globeHome(); }
 }
 
