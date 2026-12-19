@@ -96,6 +96,8 @@ const ICONS = {
   newlib: 'M4 8h11v11H4zM8 4h12v11M17 17v5M14.5 19.5h5',
   reload: 'M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5',
   // Lucide copy
+  // Lucide sparkles
+  sparkles: 'M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0zM20 3v4M22 5h-4M4 17v2M5 18H3',
   similar: 'M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2',
 };
 function icon(name, size = 18, width = 1.8) {
@@ -755,9 +757,19 @@ function renderTagOverview() {
     card.addEventListener('contextmenu', e => tagMenu(e, t));
     return card;
   });
+  // Auto-Tag lives here: a button, and how much is left to tag
+  const note = h('span', { class: 'meta auto-note' });
+  const autoBtn = h('button', { class: 'btn auto-btn', onclick: () => openAutoTag() }, h('span', { class: 'ico', html: icon('sparkles', 14, 1.8) }), h('span', { text: 'Auto-Tag…' }));
+  const head = h('div', { class: 'month-head tags-head' }, h('h2', { text: 'Tags' }), h('span', { class: 'meta', text: plural(tags.length, 'tag') }), note, h('div', { class: 'spacer' }), autoBtn);
+  api('/api/autotag').then(st => {
+    const at = S.jobs.autotag;
+    note.textContent = at?.running ? `· tagging, ${at.done.toLocaleString()} of ${at.total.toLocaleString()} done`
+      : st.pending ? `· ${plural(st.pending, 'item')} with Claude`
+      : st.untagged ? `· ${st.untagged.toLocaleString()} not tagged yet` : '· everything is tagged';
+  }).catch(() => {});
   grid.replaceChildren(tags.length
-    ? h('section', {}, h('div', { class: 'month-head' }, h('h2', { text: 'Tags' }), h('span', { class: 'meta', text: plural(tags.length, 'tag') })), h('div', { class: 'tag-grid' }, cards))
-    : h('div', { class: 'empty' }, h('h3', { text: q ? 'No Results' : 'No Tags Yet' }), q ? `No tag matches “${$('#search').value}”.` : 'Select items and press T to tag them.'));
+    ? h('section', {}, head, h('div', { class: 'tag-grid' }, cards))
+    : h('section', {}, head, h('div', { class: 'empty' }, h('h3', { text: q ? 'No Results' : 'No Tags Yet' }), q ? `No tag matches “${$('#search').value}”.` : 'Select items and press T to tag them, or click Auto-Tag to tag everything.')));
   grid.scrollTop = 0;
 }
 function renderGrid(keepScroll) {
@@ -2146,10 +2158,9 @@ function wire() {
   $('#btnAdd').innerHTML = icon('plus', 19, 1.7);
   $('#btnAdd').addEventListener('click', async e => {
     const r = e.currentTarget.getBoundingClientRect();
-    const id = await popupMenu([{ id: 'media', label: 'Import Photos & Videos…' }, { id: 'tracks', label: 'GPS Tracks…' }, { sep: true }, { id: 'autotag', label: 'Auto-Tag…' }], r.left, r.bottom + 4);
+    const id = await popupMenu([{ id: 'media', label: 'Import Photos & Videos…' }, { id: 'tracks', label: 'GPS Tracks…' }], r.left, r.bottom + 4);
     if (id === 'media') openImport();
     else if (id === 'tracks') openTracks();
-    else if (id === 'autotag') openAutoTag();
   });
   $('#btnView').innerHTML = icon('sort');
   $('#btnView').title = 'Sort';

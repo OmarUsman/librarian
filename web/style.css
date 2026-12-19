@@ -506,3 +506,7 @@ button.path:hover:not(:disabled) { background: rgba(255, 255, 255, 0.09); }
 .card.info .row.verdict.pick .v { color: #30d158; font-weight: 600; }
 .card.info .row.verdict.reject .v { color: #ff9f0a; font-weight: 600; }
 .card.info .row.verdict .v { white-space: normal; text-align: right; }
+.tags-head { align-items: center; }
+.tags-head .spacer { flex: 1; }
+.auto-btn { display: inline-flex; align-items: center; gap: 6px; }
+.auto-btn svg { width: 14px; height: 14px; }

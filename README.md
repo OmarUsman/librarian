@@ -105,7 +105,7 @@ Plain text matches file names, folders, tags, captions and month names.
 
 ### Auto-tagging
 
-**+ → Auto-Tag…** tags every untagged photo and video ("street", "food", "shanghai", "hotel"…). Pick the model in the sheet:
+**Auto-Tag…** (in the Tags view, top right) tags every untagged photo and video ("street", "food", "shanghai", "hotel"…). Pick the model in the sheet:
 
 - **Claude Opus 5.5 or Haiku 5.5** give the most specific tags (landmarks, signs, places). They need an [Anthropic API key](https://platform.claude.com) in a `.env` file next to Librarian (`ANTHROPIC_API_KEY=…`) or in the environment. The `.env` file is ignored by git.
 - **On this computer (Qwen 3.5)** is free and private: nothing leaves your machine. It runs Qwen 3.5 4B through [Ollama](https://ollama.com), six items at a time, at about a second an item on an Apple-silicon Mac. Install Ollama, then click **Download Model** in the sheet (about 4 GB, once). Librarian starts Ollama when it needs it. Its tags are shorter and a little less accurate than Claude's.

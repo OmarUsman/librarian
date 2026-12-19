@@ -132,13 +132,33 @@ type LocalStatus struct {
 func (a *App) localStatus() LocalStatus {
 	s := LocalStatus{Name: localModel, Running: ollamaUp()}
 	s.Installed = s.Running || ollamaBinary() != ""
+	// with the local model picked, start Ollama now so the sheet can ask it
+	if !s.Running && s.Installed && isLocalModel(a.tagModel()) && ensureOllama() == nil {
+		s.Running = true
+	}
 	if s.Running {
 		s.Model = ollamaHas(localModel)
+	} else {
+		s.Model = modelOnDisk(localModel)
 	}
 	if j, ok := a.Jobs.Get("pull"); ok {
 		s.Pulling = j.Running
 	}
 	return s
+}
+
+// modelOnDisk checks Ollama's model folder, for when Ollama isn't running.
+func modelOnDisk(model string) bool {
+	dir := os.Getenv("OLLAMA_MODELS")
+	if dir == "" {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, ".ollama", "models")
+	}
+	name, tag, _ := strings.Cut(model, ":")
+	if tag == "" {
+		tag = "latest"
+	}
+	return fileExists(filepath.Join(dir, "manifests", "registry.ollama.ai", "library", name, tag))
 }
 
 func ollamaHas(model string) bool {
