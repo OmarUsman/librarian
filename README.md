@@ -163,7 +163,7 @@ claude mcp add librarian -- /Volumes/MyDrive/Librarian/Librarian.app/Contents/Ma
 | Space (with several selected) | Open the viewer on just the selected items, for a second pass |
 | / | Search |
 | Cmd/Ctrl+A | Select all |
-| Esc | Clear selection / close |
+| Esc | Clear selection / close (in the viewer, clicking the dark space around the picture also closes it) |
 
 ## Building
 

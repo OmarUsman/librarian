@@ -1689,6 +1689,12 @@ function renderViewer(media) {
       h('button', { class: 'v-nav', 'aria-label': 'Previous', html: icon('back', 18, 2), disabled: idx <= 0, onclick: () => stepViewer(-1) }),
       box,
       h('button', { class: 'v-nav', 'aria-label': 'Next', html: icon('fwd', 18, 2), disabled: idx >= list.length - 1, onclick: () => stepViewer(1) }));
+    // a click on the dark space around the picture closes the viewer (both the
+    // press and the release, so ending a scrub or text selection out there doesn't)
+    const bare = t => t === stage || t.classList.contains('v-media');
+    let downBare = false;
+    stage.addEventListener('mousedown', e => { downBare = e.button === 0 && bare(e.target); });
+    stage.addEventListener('click', e => { if (downBare && bare(e.target)) closeViewer(); downBare = false; });
   }
   $('.v-info', stage)?.remove();
   if (S.lbInfo) {
