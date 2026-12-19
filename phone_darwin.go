@@ -10,7 +10,7 @@ package main
 void libPhoneStart(void);
 long long libPhoneVersion(void);
 char *libPhoneSnapshot(void);
-void libPhoneDelete(const char *keys);
+void libPhoneDelete(const char *ident, const char *keys);
 void libRunMainLoop(void);
 void libStopMainLoop(void);
 */
@@ -34,11 +34,12 @@ func phoneSnapshotJSON() []byte {
 	return []byte(C.GoString(p))
 }
 
-func phoneDelete(keys []string) {
+func phoneDelete(device string, keys []string) {
 	b, _ := json.Marshal(keys)
-	cs := C.CString(string(b))
+	cs, cd := C.CString(string(b)), C.CString(device)
 	defer C.free(unsafe.Pointer(cs))
-	C.libPhoneDelete(cs)
+	defer C.free(unsafe.Pointer(cd))
+	C.libPhoneDelete(cd, cs)
 }
 
 // waitMain keeps the main thread's run loop going until a signal arrives (no

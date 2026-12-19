@@ -64,6 +64,8 @@ function fmtShort(f) {
 
 // ============ icons (SF Symbols-like strokes) ============
 const ICONS = {
+  // Lucide camera
+  camera: 'M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
   // Lucide smartphone
   phone: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM12 18h.01',
   // from Lucide (ISC license): chevrons-up-down
@@ -177,7 +179,7 @@ const guarded = fn => async (...a) => { try { await fn(...a); } catch (e) { toas
 
 // ============ state ============
 const S = {
-  files: [], byId: new Map(), tags: new Map(), config: {}, jobs: {}, free: 0, tagSel: new Set(), tagAnchor: null,
+  files: [], byId: new Map(), tags: new Map(), config: {}, jobs: {}, free: 0, tagSel: new Set(), tagAnchor: null, devices: [],
   view: { type: 'all', id: null }, hist: [{ type: 'all', id: null }], hpos: 0,
   kind: '', q: '', asc: localStorage.getItem('asc') === '1',
   sel: new Set(), anchor: null, order: [], groups: [],
@@ -294,14 +296,14 @@ const VIEWS = {
   similar: { title: 'Similar', icon: 'similar', test: f => !f.x && S.similar?.has(f.id) },
   tags: { title: 'Tags', icon: 'tag', test: () => false },
   trash: { title: 'Trash', icon: 'trash', test: f => !!f.x },
-  phone: { title: 'iPhone', icon: 'phone', test: () => false },
+  device: { title: 'Device', icon: 'phone', test: () => false },
 };
 const smartOf = id => S.smart.find(x => x.id === id);
 function viewTitle(v = S.view) {
   if (v.type === 'tag') return S.tags.get(v.id)?.name || '';
   if (v.type === 'smart') return smartOf(v.id)?.name || '';
   if (v.type === 'folder') return v.id ? v.id.split('/').pop() : S.config.name || 'Library';
-  if (v.type === 'phone') return S.phone?.name || 'Phone';
+  if (v.type === 'device') return deviceOf(v.id)?.name || 'Device';
   return VIEWS[v.type].title;
 }
 function matchSmart(f, r) {
@@ -409,8 +411,10 @@ function renderNav() {
     if ((await popupMenu([{ id: 'empty', label: 'Empty Trash…', disabled: !count(VIEWS.trash.test) }], e.clientX, e.clientY)) === 'empty') emptyTrash();
   }));
   kids.push(trashEl);
-  // a phone or camera plugged in over USB
-  if (S.phone) kids.push(item({ type: 'phone', id: null }, S.phone.name || 'Phone', S.phone.total, ico('phone')));
+  // phones and cameras plugged in over USB
+  kids.push(h('div', { class: 'nav-head' }, h('span', { text: 'Devices' })));
+  for (const d of S.devices) kids.push(item({ type: 'device', id: d.id }, d.name || 'Device', d.state === 'ready' ? d.total : 0, ico(deviceIcon(d))));
+  if (!S.devices.length) kids.push(h('div', { class: 'nav-empty', text: 'Plug in a phone or camera' }));
 
   // smart folders
   kids.push(h('div', { class: 'nav-head' }, h('span', { text: 'Smart Folders' }),
@@ -858,13 +862,13 @@ function renderToolbar() {
   const list = S.order.map(id => S.byId.get(id));
   const days = list.map(f => f.d).filter(Boolean).sort();
   $('#viewTitle').textContent = viewTitle();
-  const sub = S.view.type === 'tags' ? plural(userTags().length, 'tag') : S.view.type === 'phone' ? (S.phone ? 'Plugged in over USB' : 'Not connected') : [fmtRange(days[0], days[days.length - 1]), plural(list.length, 'item')].filter(Boolean).join(' · ');
+  const sub = S.view.type === 'tags' ? plural(userTags().length, 'tag') : S.view.type === 'device' ? (deviceOf(S.view.id) ? 'Plugged in over USB' : 'Not connected') : [fmtRange(days[0], days[days.length - 1]), plural(list.length, 'item')].filter(Boolean).join(' · ');
   $('#viewSub').textContent = S.sel.size > 1 ? `${S.sel.size.toLocaleString()} of ${sub}` : sub;
   $('#btnBack').disabled = S.hpos === 0;
   $('#btnFwd').disabled = S.hpos >= S.hist.length - 1;
   document.title = viewTitle();
   const bytes = list.reduce((n, f) => n + (f ? f.s : 0), 0);
-  $('#statusText').textContent = S.view.type === 'tags' ? plural(userTags().length, 'tag') : S.view.type === 'phone' ? ''
+  $('#statusText').textContent = S.view.type === 'tags' ? plural(userTags().length, 'tag') : S.view.type === 'device' ? ''
     : S.sel.size ? `${S.sel.size.toLocaleString()} of ${plural(list.length, 'item')} selected`
     : list.length ? `${plural(list.length, 'item')}, ${fmtBytes(bytes)}` : '';
 }
@@ -918,7 +922,7 @@ function renderGrid(keepScroll) {
   if ($('#globe')) $('#globe').hidden = !places;
   if (places) return renderPlaces();
   if (S.view.type === 'tags') return renderTagOverview();
-  if (S.view.type === 'phone') return renderPhone(true);
+  if (S.view.type === 'device') return renderPhone(true);
   const grid = $('#grid');
   const anchor = keepScroll ? gridAnchor() : null;
   const list = S.files.filter(matches).sort(compare);
@@ -1595,12 +1599,12 @@ function viewSummary() {
     h('div', { class: 'insp-name', text: S.tagSel.size === 1 ? S.tags.get([...S.tagSel][0])?.name || '' : `${S.tagSel.size} tags selected` }),
     h('div', { class: 'insp-sub', text: `${plural(taggedWith([...S.tagSel]), 'item')} tagged. Double-click to open, Delete to remove${S.tagSel.size > 1 ? ' them' : ' it'}.` }),
     h('div', {}, h('button', { class: 'btn', text: S.tagSel.size > 1 ? `Delete ${S.tagSel.size} Tags…` : 'Delete Tag…', onclick: () => deleteSelectedTags() })));
-  if (S.view.type === 'phone') {
-    const P = S.phoneInfo || {}, row = (k, v) => h('div', { class: 'row' }, h('span', { class: 'k', text: k }), h('span', { class: 'v', text: v }));
+  if (S.view.type === 'device') {
+    const D = deviceOf(S.view.id), P = S.phoneInfo?.id === S.view.id ? S.phoneInfo : {}, row = (k, v) => h('div', { class: 'row' }, h('span', { class: 'k', text: k }), h('span', { class: 'v', text: v }));
     return h('div', { style: 'display:flex;flex-direction:column;gap:12px' },
-      h('div', {}, h('div', { class: 'insp-name', text: S.phone?.name || 'Phone' }), h('div', { class: 'insp-sub', text: S.phone ? 'Connected' : 'Not connected' })),
+      h('div', {}, h('div', { class: 'insp-name', text: D?.name || 'Device' }), h('div', { class: 'insp-sub', text: D ? 'Connected' : 'Not connected' })),
       P.state === 'ready' ? h('div', { class: 'card info' },
-        row('On phone', P.total.toLocaleString()), row('In library', P.safe.toLocaleString()),
+        row('On device', P.total.toLocaleString()), row('In library', P.safe.toLocaleString()),
         row('Not in library', (P.rest || []).length.toLocaleString()), row('Can free', fmtBytes(P.safeBytes))) : null);
   }
   if (S.view.type === 'tags') return h('div', { style: 'display:flex;flex-direction:column;gap:6px' }, h('div', { class: 'insp-name', text: 'Tags' }), h('div', { class: 'insp-sub', text: `${plural(userTags().length, 'tag')}. Right-click a tag to rename or delete it. Tags added by Auto-Tag (✦) aren’t listed here, but search finds them.` }));
@@ -2265,24 +2269,30 @@ const emptyCache = guarded(async () => {
 // A phone plugged in over USB shows in the sidebar. Its page lists what's
 // already safely in the library (same name and exact size, on the drive) and
 // deletes those from the phone; everything else stays there.
-function notePhone(p) {
-  const was = S.phone;
-  S.phone = p || null;
-  const key = x => x ? `${x.name}|${x.state}|${x.total}` : '';
-  if (key(was) !== key(S.phone)) renderNav();
-  if (was?.deleting && !S.phone?.deleting) {
-    const ok = (S.phone || was).deleted, bad = (S.phone || was).failed;
-    toast(bad ? `Deleted ${plural(ok, 'item')} from ${was.name}. ${plural(bad, 'item')} couldn’t be deleted.` : `Deleted ${plural(ok, 'item')} from ${was.name}.`, !!bad);
+const deviceOf = id => S.devices.find(d => d.id === id);
+const deviceIcon = d => (d.kind === 'iPhone' || d.kind === 'iPad' ? 'phone' : 'camera');
+function noteDevices(list) {
+  const was = S.devices;
+  S.devices = list;
+  const key = ds => ds.map(d => `${d.id}|${d.name}|${d.state}|${d.total}`).join(',');
+  if (key(was) !== key(list)) renderNav();
+  for (const old of was) {
+    const now = list.find(d => d.id === old.id);
+    if (old.deleting && !now?.deleting) {
+      const ok = (now || old).deleted, bad = (now || old).failed;
+      toast(bad ? `Deleted ${plural(ok, 'item')} from ${old.name}. ${plural(bad, 'item')} couldn’t be deleted.` : `Deleted ${plural(ok, 'item')} from ${old.name}.`, !!bad);
+    }
   }
-  if (S.view.type === 'phone' && (key(was) !== key(S.phone) || S.phone?.deleting || was?.deleting)) renderPhone(false);
+  if (S.view.type === 'device' && (key(was) !== key(list) || list.some(d => d.deleting) || was.some(d => d.deleting))) renderPhone(false);
 }
 let phoneShown = '';
 async function renderPhone(fresh) {
   const grid = $('#grid');
   S.order = []; S.groups = [];
   let P;
-  try { P = await api('/api/phone'); } catch { return; }
-  if (S.view.type !== 'phone') return;
+  const id = S.view.id;
+  try { P = await api(`/api/phone?id=${encodeURIComponent(id)}`); } catch { return; }
+  if (S.view.type !== 'device' || S.view.id !== id) return;
   S.phoneInfo = P;
   renderInspector();
   const sig = JSON.stringify(P);
@@ -2292,8 +2302,8 @@ async function renderPhone(fresh) {
   const head = h('div', { class: 'month-head' }, h('h2', { text: name }), h('span', { class: 'meta', text: P.state === 'ready' ? plural(P.total, 'photo and video', 'photos and videos') : '' }));
   const page = (...kids) => grid.replaceChildren(h('section', { class: 'phone-page' }, head, ...kids));
   const msg = (title, text) => page(h('div', { class: 'empty' }, h('h3', { text: title }), text));
-  if (!P.supported) return msg('Not Available Here', 'Deleting from a phone works in the Mac app for now.');
-  if (P.state === 'none' || !P.state) return msg('No Phone Connected', 'Plug in your iPhone with a cable and unlock it.');
+  if (!P.supported) return msg('Not Available Here', 'Devices work in the Mac app for now.');
+  if (P.state === 'gone') return msg('Not Connected', 'Plug it back in with a cable to see it here.');
   if (P.state === 'opening') return msg('Connecting…', `Connecting to ${name}.`);
   if (P.state === 'locked') return msg('Unlock Your iPhone', 'Unlock it, and if it asks, tap Trust and enter your passcode.');
   if (P.state === 'listing') return msg('Reading the Phone…', `Getting the list of photos and videos on ${name}. This can take a minute with a lot of them.`);
@@ -2309,16 +2319,16 @@ async function renderPhone(fresh) {
     action = h('div', { class: 'ph-progress' }, h('div', { class: 'bar' }, h('div', { style: `width:${pct}%` })),
       h('span', { text: `Deleting ${done.toLocaleString()} of ${P.deleteTotal.toLocaleString()} from ${name}…` }));
   } else if (!P.canDelete) {
-    action = h('p', { class: 'ph-note warn', text: `${name} doesn’t allow deleting over the cable. On an iPhone that usually means iCloud Photos is on (Settings → your name → iCloud → Photos). You can still delete on the phone itself.` });
+    action = h('p', { class: 'ph-note warn', text: `${name} doesn’t allow deleting over the cable. ${P.apple ? 'On an iPhone that usually means iCloud Photos is on (Settings → your name → iCloud → Photos). You can still delete on the phone itself.' : 'You can still delete on the camera itself.'}` });
   } else {
     action = h('div', { class: 'ph-action' },
       h('button', { class: 'btn danger', disabled: !P.safe, onclick: () => deleteFromPhone(P), text: P.safe ? `Delete ${plural(P.safe, 'Item')} from ${name}…` : 'Nothing to Delete' }),
-      h('span', { class: 'meta', text: P.safe ? `frees about ${fmtBytes(P.safeBytes)} on the phone` : '' }));
+      h('span', { class: 'meta', text: P.safe ? `frees about ${fmtBytes(P.safeBytes)} on the ${P.apple ? 'phone' : 'camera'}` : '' }));
   }
-  const how = h('p', { class: 'ph-note', text: 'Only items with the same name and exact size as a file in your library, found on the drive just now, are deleted. Everything else stays on the phone. Live Photos and edited copies count only when every part of them is in the library.' });
+  const how = h('p', { class: 'ph-note', text: `Only items with the same name and exact size as a file in your library, found on the drive just now, are deleted. Everything else stays on the ${P.apple ? 'phone' : 'camera'}.${P.apple ? ' Live Photos and edited copies count only when every part of them is in the library.' : ''}` });
   const list = rest.length ? h('div', { class: 'ph-rest' },
     h('h3', { text: `Not in your library (${rest.length.toLocaleString()})` }),
-    h('p', { class: 'ph-note', text: 'These stay on the phone. Import them first if you want them deleted too.' }),
+    h('p', { class: 'ph-note', text: `These stay on the ${P.apple ? 'phone' : 'camera'}. Import them first if you want them deleted too.` }),
     h('div', { class: 'ph-table' }, rest.slice(0, 500).map(it => h('div', { class: 'row' },
       h('span', { class: 'n', text: it.n }), h('span', { text: it.c ? new Date(it.c * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '' }),
       h('span', { text: fmtBytes(it.s) }), h('span', { class: 'why', text: it.why || '' })))),
@@ -2326,9 +2336,9 @@ async function renderPhone(fresh) {
   page(stats, action, how, list);
 }
 const deleteFromPhone = guarded(async P => {
-  const name = P.name || 'the phone';
-  if (!confirm(`Delete ${plural(P.safe, 'photo or video', 'photos and videos')} from ${name}?\n\nEach one is in your library (same name and size, checked on the drive). The ${plural(rest_(P), 'item')} not in your library stay on the phone.\n\nThis can’t be undone from here, and they may not go to Recently Deleted on the phone.`)) return;
-  await api('/api/phone/delete', { count: P.safe });
+  const name = P.name || 'the device', where = P.apple ? 'phone' : 'camera';
+  if (!confirm(`Delete ${plural(P.safe, 'photo or video', 'photos and videos')} from ${name}?\n\nEach one is in your library (same name and size, checked on the drive). The ${plural(rest_(P), 'item')} not in your library stay on the ${where}.\n\nThis can’t be undone from here${P.apple ? ', and they may not go to Recently Deleted on the phone' : ''}.`)) return;
+  await api('/api/phone/delete', { id: P.id, count: P.safe });
   toast(`Deleting ${plural(P.safe, 'item')} from ${name}…`);
   renderPhone(true);
 });
@@ -2342,7 +2352,7 @@ async function pollStatus() {
       const st = await api('/api/status');
       const wasScanning = S.jobs.scan?.running, wasPreparing = S.jobs.autotag?.running, wasTagging = S.tagging || 0, wasCulling = S.jobs.cull?.running;
       S.jobs = st.jobs; S.free = st.free; S.ffmpeg = st.ffmpeg; S.tagging = st.tagging || 0;
-      notePhone(st.phone);
+      noteDevices(st.devices || []);
       renderFoot();
       // new auto tags arrive when a batch ends or a small run finishes
       if ((wasScanning && !st.jobs.scan?.running) || S.tagging < wasTagging || (wasPreparing && !st.jobs.autotag?.running)) await load();

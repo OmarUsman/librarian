@@ -542,3 +542,4 @@ button.path:hover:not(:disabled) { background: rgba(255, 255, 255, 0.09); }
 .ph-table .why { grid-column: 1 / -1; font-size: 11px; }
 .ph-table .n { color: var(--text); font-weight: 500; }
 .ph-table .why { color: var(--sub); }
+.nav-empty { color: var(--sub); font-size: 12px; padding: 4px 10px 6px; opacity: 0.7; }

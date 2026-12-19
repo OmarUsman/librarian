@@ -1,38 +1,75 @@
 // Phones and cameras plugged in over USB, through ImageCaptureCore (the same
-// framework as Image Capture). Everything runs on the main thread; Go reads a
-// JSON snapshot of the state, so it never touches these objects itself.
+// framework as Image Capture). Every device has its own session, file list and
+// delete queue, so several can work at once. Everything runs on the main
+// thread; Go reads a JSON snapshot of the state and never touches these objects.
 #import <Foundation/Foundation.h>
 #import <ImageCaptureCore/ImageCaptureCore.h>
 #include <stdlib.h>
 #include <string.h>
 
-@interface LibPhone : NSObject <ICDeviceBrowserDelegate, ICCameraDeviceDelegate>
-- (void)deleteKeys:(NSArray<NSString *> *)keys;
-@end
-
-static LibPhone *phone;
-static NSString *snapshot = @"{\"state\":\"none\"}";
+@class LibDevices;
+static LibDevices *devices;
+static NSString *snapshot = @"{\"devices\":[]}";
 static long long snapshotVersion = 1;
 
 static NSString *keyOf(ICCameraItem *it) {
 	return [NSString stringWithFormat:@"%@/%@", it.parentFolder.name ?: @"", it.name ?: @""];
 }
 
-@implementation LibPhone {
+// ---- one device ----
+@interface LibDevice : NSObject
+@property(nonatomic, strong) ICCameraDevice *cam;
+@property(nonatomic, copy) NSString *ident, *state, *error; // state: opening, locked, listing, ready, error
+@property(nonatomic) BOOL deleting;
+@property(nonatomic) NSInteger deleteTotal, deleted, failed;
+@property(nonatomic, strong) NSMutableArray<NSArray<ICCameraItem *> *> *queue;
+@end
+@implementation LibDevice
+- (NSDictionary *)json {
+	NSMutableDictionary *d = [NSMutableDictionary new];
+	NSString *kind = self.cam.productKind ?: @"";
+	d[@"id"] = self.ident;
+	d[@"name"] = self.cam.name ?: @"Device";
+	d[@"kind"] = kind;
+	d[@"apple"] = ([kind isEqualToString:@"iPhone"] || [kind isEqualToString:@"iPad"]) ? @YES : @NO;
+	d[@"state"] = self.state ?: @"opening";
+	d[@"canDelete"] = [self.cam.capabilities containsObject:ICCameraDeviceCanDeleteOneFile] ? @YES : @NO;
+	if (self.error) d[@"error"] = self.error;
+	d[@"deleting"] = self.deleting ? @YES : @NO;
+	d[@"deleteTotal"] = @(self.deleteTotal);
+	d[@"deleted"] = @(self.deleted);
+	d[@"failed"] = @(self.failed);
+	if ([self.state isEqualToString:@"ready"]) {
+		NSMutableArray *files = [NSMutableArray new];
+		for (ICCameraItem *it in self.cam.mediaFiles) {
+			if (![it isKindOfClass:[ICCameraFile class]]) continue;
+			ICCameraFile *f = (ICCameraFile *)it;
+			NSMutableArray *side = [NSMutableArray new];
+			for (ICCameraItem *s in f.sidecarFiles)
+				if ([s isKindOfClass:[ICCameraFile class]]) [side addObject:@{@"name": s.name ?: @"", @"size": @(((ICCameraFile *)s).fileSize)}];
+			NSDate *when = f.exifCreationDate ?: f.creationDate ?: f.fileCreationDate;
+			[files addObject:@{@"key": keyOf(f), @"name": f.name ?: @"", @"size": @(f.fileSize),
+			                   @"created": @(when ? (long long)when.timeIntervalSince1970 : 0), @"sidecars": side}];
+		}
+		d[@"files"] = files;
+	}
+	return d;
+}
+@end
+
+// ---- all devices ----
+@interface LibDevices : NSObject <ICDeviceBrowserDelegate, ICCameraDeviceDelegate>
+- (void)deleteKeys:(NSArray<NSString *> *)keys on:(NSString *)ident;
+@end
+@implementation LibDevices {
 	ICDeviceBrowser *_browser;
-	NSMutableArray<ICCameraDevice *> *_devices;
-	ICCameraDevice *_cam;
-	NSString *_state; // none, opening, locked, listing, ready, error
-	NSString *_error;
-	BOOL _deleting, _publishQueued;
-	NSInteger _deleteTotal, _deleted, _failed;
-	NSMutableArray<NSArray<ICCameraItem *> *> *_queue;
+	NSMutableArray<LibDevice *> *_list;
+	BOOL _publishQueued;
 }
 
 - (instancetype)init {
 	if (!(self = [super init])) return nil;
-	_devices = [NSMutableArray new];
-	_state = @"none";
+	_list = [NSMutableArray new];
 	_browser = [ICDeviceBrowser new];
 	_browser.delegate = self;
 	_browser.browsedDeviceTypeMask = (ICDeviceTypeMask)(ICDeviceTypeMaskCamera | ICDeviceLocationTypeMaskLocal);
@@ -41,51 +78,55 @@ static NSString *keyOf(ICCameraItem *it) {
 	return self;
 }
 
-- (void)use:(ICCameraDevice *)cam {
-	_cam = cam;
-	_error = nil;
-	if (!cam) { _state = @"none"; [self publish]; return; }
-	cam.delegate = self;
-	_state = @"opening";
-	[cam requestOpenSession];
+- (LibDevice *)find:(ICDevice *)cam {
+	for (LibDevice *d in _list) if (d.cam == cam) return d;
+	return nil;
+}
+
+// browser
+- (void)deviceBrowser:(ICDeviceBrowser *)browser didAddDevice:(ICDevice *)device moreComing:(BOOL)moreComing {
+	if (![device isKindOfClass:[ICCameraDevice class]] || [self find:device]) return;
+	LibDevice *d = [LibDevice new];
+	d.cam = (ICCameraDevice *)device;
+	d.ident = device.UUIDString ?: [NSUUID UUID].UUIDString;
+	d.state = @"opening";
+	[_list addObject:d];
+	d.cam.delegate = self;
+	[d.cam requestOpenSession];
+	[self publish];
+}
+- (void)deviceBrowser:(ICDeviceBrowser *)browser didRemoveDevice:(ICDevice *)device moreGoing:(BOOL)moreGoing {
+	LibDevice *d = [self find:device];
+	if (!d) return;
+	[d.queue removeAllObjects];
+	[_list removeObject:d];
 	[self publish];
 }
 
-// ---- browser ----
-- (void)deviceBrowser:(ICDeviceBrowser *)browser didAddDevice:(ICDevice *)device moreComing:(BOOL)moreComing {
-	if (![device isKindOfClass:[ICCameraDevice class]]) return;
-	[_devices addObject:(ICCameraDevice *)device];
-	if (!_cam) [self use:(ICCameraDevice *)device];
-}
-- (void)deviceBrowser:(ICDeviceBrowser *)browser didRemoveDevice:(ICDevice *)device moreGoing:(BOOL)moreGoing {
-	[_devices removeObject:(ICCameraDevice *)device];
-	if (device == _cam) {
-		_deleting = NO;
-		[_queue removeAllObjects];
-		[self use:_devices.firstObject];
-	}
-}
-
-// ---- device ----
+// device
 - (void)didRemoveDevice:(ICDevice *)device {}
 - (void)device:(ICDevice *)device didOpenSessionWithError:(NSError *)error {
-	if (device != _cam) return;
-	if (error) { _state = @"error"; _error = error.localizedDescription; }
-	else if (_cam.isAccessRestrictedAppleDevice) _state = @"locked";
-	else _state = @"listing";
+	LibDevice *d = [self find:device];
+	if (!d) return;
+	if (error) { d.state = @"error"; d.error = error.localizedDescription; }
+	else if (d.cam.isAccessRestrictedAppleDevice) d.state = @"locked";
+	else d.state = @"listing";
 	[self publish];
 }
 - (void)device:(ICDevice *)device didCloseSessionWithError:(NSError *)error {}
 - (void)deviceDidBecomeReadyWithCompleteContentCatalog:(ICCameraDevice *)device {
-	if (device != _cam) return;
-	_state = @"ready";
+	LibDevice *d = [self find:device];
+	if (!d) return;
+	d.state = @"ready";
 	[self publish];
 }
 - (void)cameraDeviceDidRemoveAccessRestriction:(ICDevice *)device {
-	if (device == _cam && ![_state isEqualToString:@"ready"]) { _state = @"listing"; [self publish]; }
+	LibDevice *d = [self find:device];
+	if (d && ![d.state isEqualToString:@"ready"]) { d.state = @"listing"; [self publish]; }
 }
 - (void)cameraDeviceDidEnableAccessRestriction:(ICDevice *)device {
-	if (device == _cam && ![_state isEqualToString:@"ready"]) { _state = @"locked"; [self publish]; }
+	LibDevice *d = [self find:device];
+	if (d && ![d.state isEqualToString:@"ready"]) { d.state = @"locked"; [self publish]; }
 }
 - (void)cameraDevice:(ICCameraDevice *)camera didAddItems:(NSArray<ICCameraItem *> *)items { [self publishSoon]; }
 - (void)cameraDevice:(ICCameraDevice *)camera didRemoveItems:(NSArray<ICCameraItem *> *)items { [self publishSoon]; }
@@ -95,47 +136,49 @@ static NSString *keyOf(ICCameraItem *it) {
 - (void)cameraDeviceDidChangeCapability:(ICCameraDevice *)camera { [self publishSoon]; }
 - (void)cameraDevice:(ICCameraDevice *)camera didReceivePTPEvent:(NSData *)eventData {}
 
-// ---- deleting, in batches so progress shows ----
-- (void)deleteKeys:(NSArray<NSString *> *)keys {
-	if (!_cam || _deleting || ![_state isEqualToString:@"ready"]) return;
+// deleting, in batches so progress shows; each device has its own queue
+- (void)deleteKeys:(NSArray<NSString *> *)keys on:(NSString *)ident {
+	LibDevice *d = nil;
+	for (LibDevice *x in _list) if ([x.ident isEqualToString:ident]) d = x;
+	if (!d || d.deleting || ![d.state isEqualToString:@"ready"]) return;
 	NSMutableDictionary<NSString *, ICCameraItem *> *byKey = [NSMutableDictionary new];
-	for (ICCameraItem *it in _cam.mediaFiles) byKey[keyOf(it)] = it;
+	for (ICCameraItem *it in d.cam.mediaFiles) byKey[keyOf(it)] = it;
 	NSMutableArray<ICCameraItem *> *items = [NSMutableArray new];
-	_failed = 0;
+	d.failed = 0;
 	for (NSString *k in keys) {
 		ICCameraItem *it = byKey[k];
-		if (it) [items addObject:it]; else _failed++;
+		if (it) [items addObject:it]; else d.failed++;
 	}
-	_queue = [NSMutableArray new];
+	d.queue = [NSMutableArray new];
 	for (NSUInteger i = 0; i < items.count; i += 50)
-		[_queue addObject:[items subarrayWithRange:NSMakeRange(i, MIN(50, items.count - i))]];
-	_deleteTotal = keys.count;
-	_deleted = 0;
-	_deleting = YES;
+		[d.queue addObject:[items subarrayWithRange:NSMakeRange(i, MIN(50, items.count - i))]];
+	d.deleteTotal = keys.count;
+	d.deleted = 0;
+	d.error = nil;
+	d.deleting = YES;
 	[self publish];
-	[self nextBatch];
+	[self nextBatch:d];
 }
-- (void)nextBatch {
-	if (!_queue.count || !_cam) { _deleting = NO; [self publish]; return; }
-	NSArray<ICCameraItem *> *batch = _queue.firstObject;
-	[_queue removeObjectAtIndex:0];
-	ICCameraDevice *cam = _cam;
-	NSProgress *p = [cam requestDeleteFiles:batch
+- (void)nextBatch:(LibDevice *)d {
+	if (!d.queue.count || ![_list containsObject:d]) { d.deleting = NO; [self publish]; return; }
+	NSArray<ICCameraItem *> *batch = d.queue.firstObject;
+	[d.queue removeObjectAtIndex:0];
+	NSProgress *p = [d.cam requestDeleteFiles:batch
 		deleteFailed:^(NSDictionary<ICDeleteError, ICCameraItem *> *failed) {}
 		completion:^(NSDictionary<ICDeleteResult, NSArray<ICCameraItem *> *> *result, NSError *error) {
 			dispatch_async(dispatch_get_main_queue(), ^{
 				NSUInteger ok = [result[ICDeleteSuccessful] count];
-				self->_deleted += ok;
-				self->_failed += batch.count - ok;
-				if (error && !ok) self->_error = error.localizedDescription;
+				d.deleted += ok;
+				d.failed += batch.count - ok;
+				if (error && !ok) d.error = error.localizedDescription;
 				[self publish];
-				[self nextBatch];
+				[self nextBatch:d];
 			});
 		}];
-	if (!p) { _failed += batch.count; [self nextBatch]; }
+	if (!p) { d.failed += batch.count; [self nextBatch:d]; }
 }
 
-// ---- snapshot for Go ----
+// snapshot for Go
 - (void)publishSoon {
 	if (_publishQueued) return;
 	_publishQueued = YES;
@@ -145,37 +188,11 @@ static NSString *keyOf(ICCameraItem *it) {
 	});
 }
 - (void)publish {
-	NSMutableDictionary *d = [NSMutableDictionary new];
-	d[@"state"] = _state;
-	if (_cam) {
-		d[@"name"] = _cam.name ?: @"Phone";
-		BOOL apple = [_cam.productKind isEqualToString:@"iPhone"] || [_cam.productKind isEqualToString:@"iPad"];
-		d[@"apple"] = apple ? @YES : @NO; // @YES/@NO, so JSON gets true/false, not 1/0
-		d[@"canDelete"] = [_cam.capabilities containsObject:ICCameraDeviceCanDeleteOneFile] ? @YES : @NO;
-	}
-	if (_error) d[@"error"] = _error;
-	d[@"deleting"] = _deleting ? @YES : @NO;
-	d[@"deleteTotal"] = @(_deleteTotal);
-	d[@"deleted"] = @(_deleted);
-	d[@"failed"] = @(_failed);
-	if ([_state isEqualToString:@"ready"]) {
-		NSMutableArray *files = [NSMutableArray new];
-		for (ICCameraItem *it in _cam.mediaFiles) {
-			if (![it isKindOfClass:[ICCameraFile class]]) continue;
-			ICCameraFile *f = (ICCameraFile *)it;
-			NSMutableArray *side = [NSMutableArray new];
-			for (ICCameraItem *s in f.sidecarFiles) {
-				if ([s isKindOfClass:[ICCameraFile class]]) [side addObject:@{@"name": s.name ?: @"", @"size": @(((ICCameraFile *)s).fileSize)}];
-			}
-			NSDate *when = f.exifCreationDate ?: f.creationDate ?: f.fileCreationDate;
-			[files addObject:@{@"key": keyOf(f), @"name": f.name ?: @"", @"size": @(f.fileSize),
-			                   @"created": @(when ? (long long)when.timeIntervalSince1970 : 0), @"sidecars": side}];
-		}
-		d[@"files"] = files;
-	}
-	NSData *json = [NSJSONSerialization dataWithJSONObject:d options:0 error:nil];
-	NSString *s = json ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : @"{\"state\":\"error\"}";
-	@synchronized([LibPhone class]) {
+	NSMutableArray *all = [NSMutableArray new];
+	for (LibDevice *d in _list) [all addObject:[d json]];
+	NSData *json = [NSJSONSerialization dataWithJSONObject:@{@"devices": all} options:0 error:nil];
+	NSString *s = json ? [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] : @"{\"devices\":[]}";
+	@synchronized([LibDevices class]) {
 		snapshot = s;
 		snapshotVersion++;
 	}
@@ -184,26 +201,27 @@ static NSString *keyOf(ICCameraItem *it) {
 
 void libPhoneStart(void) {
 	dispatch_async(dispatch_get_main_queue(), ^{
-		if (!phone) phone = [LibPhone new];
+		if (!devices) devices = [LibDevices new];
 	});
 }
 
 long long libPhoneVersion(void) {
-	@synchronized([LibPhone class]) { return snapshotVersion; }
+	@synchronized([LibDevices class]) { return snapshotVersion; }
 }
 
 char *libPhoneSnapshot(void) {
-	@synchronized([LibPhone class]) { return strdup(snapshot.UTF8String); }
+	@synchronized([LibDevices class]) { return strdup(snapshot.UTF8String); }
 }
 
-void libPhoneDelete(const char *keysJSON) {
+void libPhoneDelete(const char *ident, const char *keysJSON) {
+	NSString *dev = [NSString stringWithUTF8String:ident];
 	NSData *data = [NSData dataWithBytes:keysJSON length:strlen(keysJSON)];
 	NSArray *keys = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-	if (![keys isKindOfClass:[NSArray class]]) return;
-	dispatch_async(dispatch_get_main_queue(), ^{ [phone deleteKeys:keys]; });
+	if (![keys isKindOfClass:[NSArray class]] || !dev) return;
+	dispatch_async(dispatch_get_main_queue(), ^{ [devices deleteKeys:keys on:dev]; });
 }
 
-// Without a window the main thread runs this loop, so the phone's callbacks
+// Without a window the main thread runs this loop, so the devices' callbacks
 // (delivered on the main queue) still arrive.
 static volatile int mainLoopStop;
 void libRunMainLoop(void) {

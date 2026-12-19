@@ -32,8 +32,10 @@ type phoneFile struct {
 }
 
 type phoneSnap struct {
-	State       string      `json:"state"`
+	ID          string      `json:"id"`
+	State       string      `json:"state"` // opening, locked, listing, ready, error
 	Name        string      `json:"name"`
+	Kind        string      `json:"kind"` // iPhone, iPad, or empty for cameras
 	Apple       bool        `json:"apple"`
 	CanDelete   bool        `json:"canDelete"`
 	Error       string      `json:"error"`
@@ -47,32 +49,45 @@ type phoneSnap struct {
 var phoneCache struct {
 	sync.Mutex
 	version int64
-	snap    phoneSnap
+	devices []phoneSnap
 }
 
-func currentPhone() phoneSnap {
+// currentDevices lists every phone and camera plugged in right now.
+func currentDevices() []phoneSnap {
+	var all struct {
+		Devices []phoneSnap `json:"devices"`
+	}
+	if fake := os.Getenv("LIBRARIAN_FAKE_PHONE"); fake != "" { // for testing without a device
+		b, _ := os.ReadFile(fake)
+		_ = json.Unmarshal(b, &all)
+		return all.Devices
+	}
 	phoneCache.Lock()
 	defer phoneCache.Unlock()
-	if fake := os.Getenv("LIBRARIAN_FAKE_PHONE"); fake != "" { // for testing without a phone
-		b, _ := os.ReadFile(fake)
-		var s phoneSnap
-		_ = json.Unmarshal(b, &s)
-		return s
-	}
 	if v := phoneVersion(); v != phoneCache.version {
-		var s phoneSnap
-		if err := json.Unmarshal(phoneSnapshotJSON(), &s); err != nil {
-			s = phoneSnap{State: "error", Error: err.Error()}
+		if err := json.Unmarshal(phoneSnapshotJSON(), &all); err != nil {
+			log.Println("devices:", err)
 		}
-		phoneCache.snap, phoneCache.version = s, v
+		phoneCache.devices, phoneCache.version = all.Devices, v
 	}
-	return phoneCache.snap
+	return phoneCache.devices
 }
 
-// PhoneBrief is what the status poll carries: enough for the sidebar.
-type PhoneBrief struct {
-	State       string `json:"state"`
+func deviceByID(id string) (phoneSnap, bool) {
+	for _, d := range currentDevices() {
+		if d.ID == id {
+			return d, true
+		}
+	}
+	return phoneSnap{}, false
+}
+
+// DeviceBrief is what the status poll carries: enough for the sidebar.
+type DeviceBrief struct {
+	ID          string `json:"id"`
 	Name        string `json:"name"`
+	Kind        string `json:"kind"`
+	State       string `json:"state"`
 	Total       int    `json:"total"`
 	Deleting    bool   `json:"deleting"`
 	DeleteTotal int    `json:"deleteTotal"`
@@ -80,12 +95,12 @@ type PhoneBrief struct {
 	Failed      int    `json:"failed"`
 }
 
-func phoneBrief() *PhoneBrief {
-	s := currentPhone()
-	if s.State == "none" || s.State == "unsupported" || s.State == "" {
-		return nil
+func deviceBriefs() []DeviceBrief {
+	out := []DeviceBrief{}
+	for _, d := range currentDevices() {
+		out = append(out, DeviceBrief{d.ID, d.Name, d.Kind, d.State, len(d.Files), d.Deleting, d.DeleteTotal, d.Deleted, d.Failed})
 	}
-	return &PhoneBrief{s.State, s.Name, len(s.Files), s.Deleting, s.DeleteTotal, s.Deleted, s.Failed}
+	return out
 }
 
 // PhoneItem is one file on the phone as the Phone view shows it.
@@ -168,8 +183,12 @@ func (a *App) matchPhone(s phoneSnap) (safe, rest []PhoneItem) {
 }
 
 func (a *App) hPhone(w http.ResponseWriter, r *http.Request) {
-	s := currentPhone()
-	out := map[string]any{"supported": phoneSupported, "state": s.State, "name": s.Name, "apple": s.Apple,
+	s, ok := deviceByID(r.URL.Query().Get("id"))
+	if !ok {
+		writeJSON(w, map[string]any{"supported": phoneSupported, "state": "gone"})
+		return
+	}
+	out := map[string]any{"supported": phoneSupported, "id": s.ID, "state": s.State, "name": s.Name, "kind": s.Kind, "apple": s.Apple,
 		"canDelete": s.CanDelete, "error": s.Error, "deleting": s.Deleting, "deleteTotal": s.DeleteTotal,
 		"deleted": s.Deleted, "failed": s.Failed, "total": len(s.Files)}
 	if s.State == "ready" {
@@ -185,34 +204,38 @@ func (a *App) hPhone(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) hPhoneDelete(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Count int `json:"count"` // what the person agreed to delete
+		ID    string `json:"id"`
+		Count int    `json:"count"` // what the person agreed to delete
 	}
 	if err := readJSON(r, &req); err != nil {
 		httpErr(w, err, 400)
 		return
 	}
-	s := currentPhone()
+	s, ok := deviceByID(req.ID)
 	switch {
+	case !ok:
+		httpErr(w, fmt.Errorf("that device isn’t plugged in any more"), 409)
+		return
 	case s.State != "ready":
-		httpErr(w, fmt.Errorf("the phone isn’t ready"), 409)
+		httpErr(w, fmt.Errorf("%s isn’t ready", s.Name), 409)
 		return
 	case s.Deleting:
-		httpErr(w, fmt.Errorf("already deleting"), 409)
+		httpErr(w, fmt.Errorf("already deleting from %s", s.Name), 409)
 		return
 	case !s.CanDelete:
-		httpErr(w, fmt.Errorf("this phone doesn’t allow deleting over the cable"), 409)
+		httpErr(w, fmt.Errorf("%s doesn’t allow deleting over the cable", s.Name), 409)
 		return
 	}
 	safe, _ := a.matchPhone(s) // checked again, on the drive, right now
 	if len(safe) != req.Count {
-		httpErr(w, fmt.Errorf("what’s on the phone or in the library changed: %d items now match, not %d. Look again and retry", len(safe), req.Count), 409)
+		httpErr(w, fmt.Errorf("what’s on %s or in the library changed: %d items now match, not %d. Look again and retry", s.Name, len(safe), req.Count), 409)
 		return
 	}
 	keys := make([]string, len(safe))
 	for i, it := range safe {
 		keys[i] = it.Key
-		log.Printf("phone delete: %s (%d bytes) from %s, library copy #%d", it.Key, it.Size, s.Name, it.ID)
+		log.Printf("device delete: %s (%d bytes) from %s, library copy #%d", it.Key, it.Size, s.Name, it.ID)
 	}
-	phoneDelete(keys)
+	phoneDelete(s.ID, keys)
 	writeJSON(w, map[string]int{"started": len(keys)})
 }

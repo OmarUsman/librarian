@@ -152,7 +152,7 @@ func (a *App) hTags(w http.ResponseWriter, r *http.Request) {
 func (a *App) hStatus(w http.ResponseWriter, r *http.Request) {
 	var tagging int
 	_ = a.DB.db.QueryRow(`SELECT COALESCE(SUM(files),0) FROM tag_batches`).Scan(&tagging)
-	writeJSON(w, map[string]any{"jobs": a.Jobs.Snapshot(), "ffmpeg": a.Media.Available(), "free": diskFree(a.Library), "tagging": tagging, "phone": phoneBrief()})
+	writeJSON(w, map[string]any{"jobs": a.Jobs.Snapshot(), "ffmpeg": a.Media.Available(), "free": diskFree(a.Library), "tagging": tagging, "devices": deviceBriefs()})
 }
 
 func (a *App) hApplyTags(w http.ResponseWriter, r *http.Request) {
