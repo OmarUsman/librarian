@@ -379,7 +379,7 @@ func (d *DB) setCullTags(all, picks, rejects []int64) error {
 		tag int64
 	}{{picks, pick}, {rejects, reject}} {
 		for _, id := range set.ids {
-			if _, err := tx.Exec(`INSERT OR IGNORE INTO file_tags(file_id, tag_id) VALUES(?, ?)`, id, set.tag); err != nil {
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO file_tags(file_id, tag_id, auto) VALUES(?, ?, 2)`, id, set.tag); err != nil {
 				return err
 			}
 		}
