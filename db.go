@@ -313,6 +313,8 @@ type FileJSON struct {
 	Meta   json.RawMessage `json:"md,omitempty"`
 	Tags   []int64         `json:"t"`
 	Auto   []int64         `json:"at,omitempty"` // which of Tags auto-tagging added
+	Live   int64           `json:"lv,omitempty"` // a Live Photo still: its clip
+	LiveOf int64           `json:"lo,omitempty"` // a Live Photo clip: its still
 }
 
 func (d *DB) ListFiles() ([]*FileJSON, error) {
@@ -355,7 +357,17 @@ func (d *DB) ListFiles() ([]*FileJSON, error) {
 			}
 		}
 	}
-	return out, trows.Err()
+	if err := trows.Err(); err != nil {
+		return nil, err
+	}
+	if pairs, err := d.LivePairs(); err == nil {
+		for s, c := range pairs {
+			if fs, fc := byID[s], byID[c]; fs != nil && fc != nil {
+				fs.Live, fc.LiveOf = c, s
+			}
+		}
+	}
+	return out, nil
 }
 
 type TagJSON struct {

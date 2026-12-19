@@ -97,6 +97,12 @@ type TagStatus struct {
 func (a *App) TagStatus() TagStatus {
 	s := TagStatus{HasKey: apiKey(a.AppDir) != "", Model: a.tagModel(), Auto: a.DB.Setting("autotag") == "1", Local: a.localStatus()}
 	_ = a.DB.db.QueryRow(`SELECT COUNT(*) FROM files WHERE tagged = 0 AND trashed = 0 AND missing = 0 AND kind IN ('photo','video')`).Scan(&s.Untaged)
+	for id := range a.DB.liveClips() { // a Live Photo's motion isn't tagged on its own
+		var tagged int
+		if a.DB.db.QueryRow(`SELECT tagged FROM files WHERE id = ? AND trashed = 0`, id).Scan(&tagged) == nil && tagged == 0 {
+			s.Untaged--
+		}
+	}
 	_ = a.DB.db.QueryRow(`SELECT COUNT(*) FROM files WHERE tagged > 0`).Scan(&s.Tagged)
 	_ = a.DB.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(files),0) FROM tag_batches`).Scan(&s.Batches, &s.Pending)
 	return s
@@ -200,6 +206,15 @@ func (a *App) StartAutoTag(limit int, only []int64) (int, error) {
 	ids, err := a.DB.ids(q)
 	if len(only) > 0 {
 		ids, err = only, nil
+	}
+	if clips := a.DB.liveClips(); len(clips) > 0 {
+		keep := ids[:0:0]
+		for _, id := range ids {
+			if !clips[id] {
+				keep = append(keep, id)
+			}
+		}
+		ids = keep
 	}
 	if err != nil || len(ids) == 0 {
 		a.Jobs.Finish("autotag", nil, err)

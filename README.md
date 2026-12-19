@@ -36,6 +36,10 @@ The list of libraries you've opened is kept per computer, in `~/Library/Applicat
 
 Move to Trash (Delete) only hides an item in the app. Empty Trash moves the files to the Finder Trash on Mac, and deletes them on Windows.
 
+## Live Photos
+
+An iPhone Live Photo is two files with the same name: the photo (`IMG_1234.HEIC`) and a clip of up to about 3 seconds (`IMG_1234.MOV`). Librarian pairs them by name and folder and shows the pair as one item with a Live badge. Rest the pointer on it in the grid to see it move. In the viewer, point at **LIVE** or press L to play it with sound. Tagging, captions, Trash and restore always act on both files, the clip is left out of Similar and auto-tagging, and `has:live` finds them all. The files on disk stay as they are.
+
 ## Devices: clearing your phone and cameras (Mac)
 
 Plug in your iPhone (unlock it and tap **Trust** if it asks) or a camera with a cable. Each one shows under **Devices** in the sidebar, and several can be plugged in and working at once. A device's page counts what is already in your library and offers **Delete N Items from …**.
@@ -167,6 +171,7 @@ claude mcp add librarian -- /Volumes/MyDrive/Librarian/Librarian.app/Contents/Ma
 | Arrows | Move selection (Shift extends) |
 | T | Add tags |
 | Delete | Move the selected or open items to Trash (Put Back in Trash) |
+| L (in the viewer) | Play the Live Photo's motion |
 | X (in the viewer) | Select or unselect the open item; close the viewer and press Delete to trash all of them |
 | Space (with several selected) | Open the viewer on just the selected items, for a second pass |
 | / | Search |

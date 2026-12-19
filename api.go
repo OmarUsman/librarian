@@ -165,6 +165,7 @@ func (a *App) hApplyTags(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, err, 400)
 		return
 	}
+	req.IDs = a.DB.withLive(req.IDs)
 	if err := a.DB.ApplyTags(req.IDs, req.Add, req.Remove); err != nil {
 		httpErr(w, err, 409)
 		return
@@ -219,6 +220,7 @@ func (a *App) hTrash(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, err, 400)
 		return
 	}
+	req.IDs = a.DB.withLive(req.IDs)
 	if err := a.DB.SetTrashed(req.IDs, req.On); err != nil {
 		httpErr(w, err, 500)
 		return
@@ -308,6 +310,7 @@ func (a *App) hUpdateFiles(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, errors.New("rating must be 0-5"), 400)
 		return
 	}
+	req.IDs = a.DB.withLive(req.IDs)
 	if err := a.DB.UpdateFiles(req.IDs, req.Rating, req.Note); err != nil {
 		httpErr(w, err, 500)
 		return

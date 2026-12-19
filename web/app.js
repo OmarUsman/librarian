@@ -64,6 +64,8 @@ function fmtShort(f) {
 
 // ============ icons (SF Symbols-like strokes) ============
 const ICONS = {
+  // Live Photo: still, ring of motion, dotted edge
+  live: 'M12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM22.00 12.00h.01M21.24 15.83h.01M19.07 19.07h.01M15.83 21.24h.01M12.00 22.00h.01M8.17 21.24h.01M4.93 19.07h.01M2.76 15.83h.01M2.00 12.00h.01M2.76 8.17h.01M4.93 4.93h.01M8.17 2.76h.01M12.00 2.00h.01M15.83 2.76h.01M19.07 4.93h.01M21.24 8.17h.01',
   // Lucide camera
   camera: 'M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
   // Lucide smartphone
@@ -238,7 +240,8 @@ function isScreenshot(f) {
 }
 const HAS = [['location', 'Has a location', hasLocation], ['nolocation', 'No location', f => !hasLocation(f)],
   ['caption', 'Has a caption', f => !!f.no], ['notags', 'No tags', f => !userTagIds(f).length],
-  ['screenshot', 'Screenshot or screen recording', isScreenshot], ['notscreenshot', 'Not a screenshot', f => !isScreenshot(f)]];
+  ['screenshot', 'Screenshot or screen recording', isScreenshot], ['notscreenshot', 'Not a screenshot', f => !isScreenshot(f)],
+  ['live', 'Live Photo', f => !!f.lv]];
 function userTagIds(f) { return f.t.filter(id => S.tags.has(id)); }
 function hay(f) {
   if (!f._h) {
@@ -246,7 +249,7 @@ function hay(f) {
     const fps = fpsOf(f);
     f._h = [f.n, f.p, f.d, month && `${month} ${f.d.slice(0, 4)} ${month.slice(0, 3)}`, f.no, ...tagsOf(f).map(t => t.name),
       cameraOf(f), lensOf(f), fps && `${fps}fps ${fps} fps`, resOf(f), f.md && f.md.color,
-      isScreenshot(f) && (f.k === 'video' ? 'screen recording screenshot' : 'screenshot')].filter(Boolean).join(' ').toLowerCase();
+      isScreenshot(f) && (f.k === 'video' ? 'screen recording screenshot' : 'screenshot'), f.lv && 'live photo'].filter(Boolean).join(' ').toLowerCase();
   }
   return f._h;
 }
@@ -257,10 +260,15 @@ S.open = new Set(JSON.parse(localStorage.getItem('openFolders') || '[""]'));
 async function load() {
   const [files, tags, smart, similar] = await Promise.all([api('/api/files'), api('/api/tags'), api('/api/smart'), api('/api/similar').catch(() => [])]);
   // near-duplicates: id -> [group, rank]; rank 0 is the best copy
+  // (a Live Photo's clip looks just like its still: it doesn't count as a copy)
+  const clip = new Set(files.filter(f => f.lo).map(f => f.id));
   S.similar = new Map();
-  similar.forEach((g, gi) => g.forEach((id, rank) => S.similar.set(id, [gi, rank])));
-  S.files = files;
-  S.byId = new Map(files.map(f => [f.id, f]));
+  similar.map(g => g.filter(id => !clip.has(id))).filter(g => g.length > 1)
+    .forEach((g, gi) => g.forEach((id, rank) => S.similar.set(id, [gi, rank])));
+  // a Live Photo shows as its still; the clip is kept aside as its motion
+  S.clips = new Map(files.filter(f => f.lo).map(f => [f.id, f]));
+  S.files = files.filter(f => !f.lo);
+  S.byId = new Map(S.files.map(f => [f.id, f]));
   S.tags = new Map(tags.map(t => [t.id, t]));
   S.smart = smart;
   // tag covers: newest photo with that tag
@@ -1103,7 +1111,61 @@ function tile(f) {
   img.src = thumbURL(f);
   el.append(img);
   if (f.k === 'video') el.append(h('span', { class: 'dur', text: fmtDur(f.du) }));
+  if (f.lv) {
+    el.append(h('span', { class: 'live-badge', html: icon('live', 15, 1.8), title: 'Live Photo' }));
+    el.addEventListener('mouseenter', () => liveHover(el, f, true));
+    el.addEventListener('mouseleave', () => liveHover(el, f, false));
+  }
   return el;
+}
+// ============ Live Photos ============
+// The clip plays where the browser can (Mac app: always); elsewhere it streams
+// converted, like any other video.
+function liveSrc(f) {
+  const c = S.clips.get(f.lv);
+  if (!c) return '';
+  return canPlayNative(c) ? `/media/${c.id}` : `/stream/${c.id}`;
+}
+// Resting the pointer on a Live Photo plays its motion once, silently.
+function liveHover(el, f, on) {
+  clearTimeout(el._lt);
+  if (!on) { el.querySelector('video.live')?.remove(); el.classList.remove('playing'); return; }
+  el._lt = setTimeout(() => {
+    if (el.querySelector('video.live')) return;
+    const v = h('video', { class: 'live', muted: true, playsinline: true, preload: 'auto' });
+    v.muted = true;
+    v.onplaying = () => el.classList.add('playing');
+    v.onended = v.onerror = () => { el.classList.remove('playing'); v.remove(); };
+    v.src = liveSrc(f);
+    el.append(v);
+    v.play().catch(() => v.remove());
+  }, 250);
+}
+// In the viewer: a LIVE button; pointing at it (or pressing it) plays the
+// motion with sound over the still, then it settles back.
+function liveButton(f, box) {
+  let v = null;
+  const stop = () => { if (v) { v.remove(); v = null; } btn.classList.remove('on'); };
+  const play = () => {
+    if (v) return;
+    const img = box.querySelector('img');
+    v = h('video', { class: 'live', playsinline: true, preload: 'auto' });
+    if (img) v.style.cssText = `left:${img.offsetLeft}px;top:${img.offsetTop}px;width:${img.offsetWidth}px;height:${img.offsetHeight}px`;
+    v.onended = v.onerror = stop;
+    v.src = liveSrc(f);
+    box.append(v);
+    btn.classList.add('on');
+    v.play().catch(() => { v.muted = true; v.play().catch(stop); });
+  };
+  const btn = h('button', { class: 'live-btn', title: 'Play Live Photo (L)', onclick: e => { e.stopPropagation(); stop(); play(); } },
+    h('span', { html: icon('live', 15, 1.8) }), h('span', { text: 'LIVE' }));
+  btn.addEventListener('mouseenter', play);
+  box._live = () => { stop(); play(); };
+  // sits on the picture's corner, wherever the picture ends up
+  const img = box.querySelector('img');
+  const place = () => { btn.style.left = `${img.offsetLeft + 10}px`; btn.style.top = `${img.offsetTop + 10}px`; };
+  if (img) { new ResizeObserver(place).observe(img); img.addEventListener('load', place); }
+  return btn;
 }
 
 // ============ search with filters (type tag:, type:, in:, before:, after:) ============
@@ -1536,7 +1598,8 @@ function renderInspector() {
     const video = one.k === 'video' ? [codecName(one.vc), md.bits && `${md.bits}-bit`, md.color].filter(Boolean).join(' · ') : '';
     const audio = one.k === 'video' ? [codecName(one.ac), md.audio].filter(Boolean).join(' · ') : '';
     const rows = [
-      ['Kind', `${ext(one.n).toUpperCase()} ${one.k === 'video' ? 'video' : 'image'}`],
+      ['Kind', `${ext(one.n).toUpperCase()} ${one.k === 'video' ? 'video' : one.lv ? 'Live Photo' : 'image'}`],
+      ['Motion', one.lv ? `${S.clips.get(one.lv)?.n} · ${fmtDur(S.clips.get(one.lv)?.du)}` : ''],
       ['Dimensions', one.w ? `${one.w} × ${one.h}` : ''],
       ['Duration', one.k === 'video' ? fmtDur(one.du) : ''],
       ['Frame rate', md.fps ? `${md.fps} fps` : ''],
@@ -1739,6 +1802,7 @@ function renderViewer(media) {
       full.onload = () => { if (S.lb === f.id) img.src = full.src; };
       full.src = ['jpg', 'jpeg', 'png', 'gif', 'webp'].includes(ext(f.n)) ? `/media/${f.id}?c=${S.config.cache}` : `/preview/${f.id}?v=${f.m}&c=${S.config.cache}`;
       box.append(img);
+      if (f.lv) box.append(liveButton(f, box));
     }
     stage = h('div', { class: 'v-stage' },
       h('button', { class: 'v-nav', 'aria-label': 'Previous', html: icon('back', 18, 2), disabled: idx <= 0, onclick: () => stepViewer(-1) }),
@@ -1761,6 +1825,7 @@ function renderViewer(media) {
     else if (md.alat != null) rows.push(['Location', `≈ ${fmtCoord(md.alat, md.alon)}`]);
     if (f.w) rows.push(['Dimensions', `${f.w} × ${f.h}`]);
     if (f.k === 'video') rows.push(['Duration', fmtDur(f.du)]);
+    if (f.lv) rows.push(['Live Photo', `${fmtDur(S.clips.get(f.lv)?.du)} of motion`]);
     if (md.fps) rows.push(['Frame rate', `${md.fps} fps`]);
     rows.push(['Size', fmtBytes(f.s)]);
     if (f.no) rows.push(['Caption', f.no]);
@@ -2427,6 +2492,7 @@ function onKey(e) {
     else if (!mod && e.key.toLowerCase() === 'i') { S.lbInfo = !S.lbInfo; renderViewer(false); }
     else if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); trashOpen(); }
     else if (!mod && e.key.toLowerCase() === 'x') { e.preventDefault(); toggleMark(); }
+    else if (!mod && e.key.toLowerCase() === 'l') { const b = $('#viewer .v-media'); if (b?._live) { e.preventDefault(); b._live(); } }
     return;
   }
   if (typing) { if (e.key === 'Escape') e.target.blur(); return; }
