@@ -140,6 +140,9 @@ func tagContext(f *FileRow, meta Meta) string {
 	if meta.Make != "" || meta.Model != "" {
 		fmt.Fprintf(&b, "Camera: %s %s\n", meta.Make, meta.Model)
 	}
+	if meta.Lens != "" {
+		fmt.Fprintf(&b, "Lens: %s\n", meta.Lens)
+	}
 	switch {
 	case meta.Lat != nil && meta.Lon != nil:
 		fmt.Fprintf(&b, "Location: %.4f, %.4f\n", *meta.Lat, *meta.Lon)
@@ -229,6 +232,8 @@ func (a *App) StartAutoTag(limit int, only []int64) (int, error) {
 type tagRequest struct {
 	id           int64
 	name         string
+	kind         string
+	meta         Meta
 	system, text string
 	pic          string // base64 JPEG
 }
@@ -253,7 +258,7 @@ func (a *App) prepareTag(id int64, system string) (*tagRequest, error) {
 	}
 	var meta Meta
 	_ = json.Unmarshal([]byte(f.Meta), &meta)
-	return &tagRequest{id: id, name: f.Name, system: system, text: tagContext(f, meta), pic: base64.StdEncoding.EncodeToString(pic)}, nil
+	return &tagRequest{id: id, name: f.Name, kind: f.Kind, meta: meta, system: system, text: tagContext(f, meta), pic: base64.StdEncoding.EncodeToString(pic)}, nil
 }
 
 // TagResult is what one direct call returned.

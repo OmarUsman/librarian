@@ -265,7 +265,7 @@ func (a *App) tagLocalRun(ids []int64, workers int, save bool) (map[int64][]stri
 					tags, err = ollamaTags(ctx, localModel, req)
 				}
 				if err == nil {
-					tags = cleanTags(tags)
+					tags = localFilter(cleanTags(tags), req.kind, req.meta)
 					if save {
 						if err = a.DB.addAutoTags(id, tags); err == nil {
 							err = a.DB.markTagged(id, time.Now().Unix())
@@ -302,11 +302,45 @@ func (a *App) tagLocalRun(ids []int64, workers int, save bool) (map[int64][]stri
 
 const localTagNote = `
 
-Be literal and only tag what you can clearly see:
-- "selfie" only when the person is holding the camera themselves (arm's length, face close to the lens)
-- "group" only when three or more people are the subject together
-- "night" or "daytime" only for outdoor shots where the sky shows it
-- name the kind of building or place only when it is obvious; otherwise use a broader word ("building", "street", "indoors")`
+Be literal and only tag what you can clearly see. Rules:
+- Never use these words: man, woman, person, people, boy, girl, guy, face, daytime, day, outdoor, outdoors, indoor, indoors, photo, picture, image, scene, view.
+- "selfie" only when the person in the picture is clearly holding the camera themselves: an arm reaching toward the lens, the face very close, or the Lens line says front camera. A photo of someone taken by another person is never a selfie.
+- Don't tag how many people there are ("group", "crowd"); tag what they are doing or where they are.
+- "night" only for outdoor shots where a dark sky shows it.
+- One or two words per tag. Name the kind of place or thing only when it is obvious; otherwise use a broader word ("building", "street").
+- Fewer, correct tags are better than many guesses: 3 to 6 tags.`
+
+// localBanned are words the small model overuses; they are dropped whatever it says.
+var localBanned = map[string]bool{"man": true, "men": true, "woman": true, "women": true, "person": true, "people": true,
+	"boy": true, "girl": true, "guy": true, "face": true, "daytime": true, "day": true, "outdoor": true, "outdoors": true,
+	"indoor": true, "indoors": true, "group": true, "photo": true, "picture": true, "image": true, "scene": true, "view": true, "vlog": true, "phone": true, "passenger": true, "smile": true, "smiling": true}
+
+// localFilter drops banned and long tags, and "selfie" on photos that the
+// lens says weren't taken with a front camera.
+func localFilter(tags []string, kind string, meta Meta) []string {
+	lens := strings.ToLower(meta.Lens + " " + meta.Make + " " + meta.Model)
+	var out []string
+	for _, t := range tags {
+		words := strings.Fields(t)
+		if len(words) == 0 || len(words) > 2 {
+			continue
+		}
+		bad := false
+		for _, w := range words {
+			if localBanned[w] {
+				bad = true
+			}
+		}
+		if bad {
+			continue
+		}
+		if t == "selfie" && kind == "photo" && !strings.Contains(lens, "front") && lens != "  " {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
 
 func ollamaTags(ctx context.Context, model string, req *tagRequest) ([]string, error) {
 	body, _ := json.Marshal(map[string]any{

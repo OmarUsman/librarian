@@ -245,6 +245,11 @@ func main() {
 			fail(err)
 		}
 		d := time.Since(start)
+		for _, id := range ids {
+			if f, err := app.DB.GetFile(id); err == nil {
+				fmt.Printf("  %-34s %s\n", f.Name, strings.Join(res[id], ", "))
+			}
+		}
 		fmt.Printf("%d items, %d at once: %s total, %.2fs an item\n", len(res), k, d.Round(100*time.Millisecond), d.Seconds()/float64(max(1, len(res))))
 		return
 	case "cull": // pick and reject photos from one day: Librarian cull YYYY-MM-DD
