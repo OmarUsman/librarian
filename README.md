@@ -34,7 +34,7 @@ The list of libraries you've opened is kept per computer, in `~/Library/Applicat
 
 ## Trash
 
-Move to Trash (⌘⌫) only hides an item in the app. Empty Trash moves the files to the Finder Trash on Mac, and deletes them on Windows.
+Move to Trash (Delete) only hides an item in the app. Empty Trash moves the files to the Finder Trash on Mac, and deletes them on Windows.
 
 ## Requirements
 
@@ -119,7 +119,7 @@ With Claude:
 
 ### Near-duplicates
 
-**Similar** in the sidebar groups photos and videos that look almost the same: bursts, edits, resized or re-encoded copies. Librarian compares a perceptual hash of each thumbnail, all on your computer. The best copy (most pixels, then largest file) comes first, marked **Best**. **Select Extras** selects the rest of a group; press ⌘⌫ to move them to Trash. Exact copies never get this far: import skips files it already has.
+**Similar** in the sidebar groups photos and videos that look almost the same: bursts, edits, resized or re-encoded copies. Librarian compares a perceptual hash of each thumbnail, all on your computer. The best copy (most pixels, then largest file) comes first, marked **Best**. **Select Extras** selects the rest of a group; press Delete to move them to Trash. Exact copies never get this far: import skips files it already has.
 
 ### Finding the best shots
 
@@ -157,7 +157,7 @@ claude mcp add librarian -- /Volumes/MyDrive/Librarian/Librarian.app/Contents/Ma
 | Space / Enter | Open |
 | Arrows | Move selection (Shift extends) |
 | T | Add tags |
-| Cmd+Delete | Move to Trash (Put Back in Trash) |
+| Delete | Move the selected or open items to Trash (Put Back in Trash) |
 | / | Search |
 | Cmd/Ctrl+A | Select all |
 | Esc | Clear selection / close |

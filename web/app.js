@@ -1512,6 +1512,14 @@ function closeViewer() {
   if (S.lb !== null) { const id = S.lb; S.lb = null; select([id], id); $(`#grid .tile[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' }); }
   const v = $('#viewer'); v.hidden = true; v.replaceChildren();
 }
+// Delete in the viewer: trash (or, in Trash, put back) the open item and show the next one
+async function trashOpen() {
+  const id = S.lb, i = S.order.indexOf(id);
+  const next = S.order[i + 1] ?? S.order[i - 1] ?? null;
+  await setTrash([id], S.view.type !== 'trash');
+  if (S.lb !== id) return;
+  if (next !== null && S.order.includes(next)) { S.lb = next; renderViewer(true); } else closeViewer();
+}
 function stepViewer(d) {
   const i = S.order.indexOf(S.lb) + d;
   if (i < 0 || i >= S.order.length) return;
@@ -2130,13 +2138,14 @@ function onKey(e) {
     else if (e.key === 'ArrowRight') { e.preventDefault(); stepViewer(1); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); stepViewer(-1); }
     else if (!mod && e.key.toLowerCase() === 'i') { S.lbInfo = !S.lbInfo; renderViewer(false); }
+    else if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); trashOpen(); }
     return;
   }
   if (typing) { if (e.key === 'Escape') e.target.blur(); return; }
   if (e.key === '/') { e.preventDefault(); COMMANDS.find(); }
   else if (e.key === 'Escape') { if (S.q) { $('#search').value = ''; S.q = ''; renderGrid(false); renderToolbar(); } else select([]); }
   else if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); select(S.order); }
-  else if (mod && e.key === 'Backspace' && S.sel.size) { e.preventDefault(); setTrash([...S.sel], S.view.type !== 'trash'); }
+  else if ((e.key === 'Backspace' || e.key === 'Delete') && S.sel.size) { e.preventDefault(); setTrash([...S.sel], S.view.type !== 'trash'); }
   else if (mod && e.key === '[') { e.preventDefault(); go(-1); }
   else if (mod && e.key === ']') { e.preventDefault(); go(1); }
   else if ((e.key === ' ' || e.key === 'Enter') && S.anchor !== null) { e.preventDefault(); openViewer(S.anchor); }
