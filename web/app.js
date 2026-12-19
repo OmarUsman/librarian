@@ -707,7 +707,7 @@ function renderFoot() {
   const cj = S.jobs.cull;
   if (cj && cj.running) kids.push(h('div', { class: 'row' }, h('span', { text: 'Checking shots' }), cj.total ? h('span', { text: `${cj.done.toLocaleString()} of ${cj.total.toLocaleString()}` }) : null));
   const at = S.jobs.autotag;
-  if (at && at.running) kids.push(h('div', { class: 'row' }, h('span', { text: 'Preparing for Claude' }), at.total ? h('span', { text: `${at.done.toLocaleString()} of ${at.total.toLocaleString()}` }) : null));
+  if (at && at.running) kids.push(h('div', { class: 'row' }, h('span', { text: at.label || 'Tagging' }), at.total ? h('span', { text: `${at.done.toLocaleString()} of ${at.total.toLocaleString()}` }) : null));
   else if (S.tagging) kids.push(h('div', { class: 'row', title: 'Batches usually finish within an hour. You can quit Librarian meanwhile.' }, h('span', { text: `Claude is tagging ${plural(S.tagging, 'item')}` })));
   if (S.ffmpeg === false) kids.push(h('div', { class: 'warn', text: 'ffmpeg not found: no thumbnails or previews' }));
   if (S.free) kids.push(h('div', { text: `${fmtBytes(S.free)} free on this drive` }));
