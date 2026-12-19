@@ -24,7 +24,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const ext = name => (name.includes('.') ? name.split('.').pop().toLowerCase() : '');
-const plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
+const plural = (n, w, many) => `${n.toLocaleString()} ${n === 1 ? w : many || w + 's'}`;
 function fmtBytes(n) {
   if (!n) return '0 KB';
   const u = ['KB', 'MB', 'GB', 'TB'];
@@ -64,6 +64,8 @@ function fmtShort(f) {
 
 // ============ icons (SF Symbols-like strokes) ============
 const ICONS = {
+  // Lucide smartphone
+  phone: 'M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zM12 18h.01',
   // from Lucide (ISC license): chevrons-up-down
   updown: 'M7 15l5 5 5-5M7 9l5-5 5 5',
   // Lucide calendar, film, x
@@ -292,12 +294,14 @@ const VIEWS = {
   similar: { title: 'Similar', icon: 'similar', test: f => !f.x && S.similar?.has(f.id) },
   tags: { title: 'Tags', icon: 'tag', test: () => false },
   trash: { title: 'Trash', icon: 'trash', test: f => !!f.x },
+  phone: { title: 'iPhone', icon: 'phone', test: () => false },
 };
 const smartOf = id => S.smart.find(x => x.id === id);
 function viewTitle(v = S.view) {
   if (v.type === 'tag') return S.tags.get(v.id)?.name || '';
   if (v.type === 'smart') return smartOf(v.id)?.name || '';
   if (v.type === 'folder') return v.id ? v.id.split('/').pop() : S.config.name || 'Library';
+  if (v.type === 'phone') return S.phone?.name || 'Phone';
   return VIEWS[v.type].title;
 }
 function matchSmart(f, r) {
@@ -405,6 +409,8 @@ function renderNav() {
     if ((await popupMenu([{ id: 'empty', label: 'Empty Trash…', disabled: !count(VIEWS.trash.test) }], e.clientX, e.clientY)) === 'empty') emptyTrash();
   }));
   kids.push(trashEl);
+  // a phone or camera plugged in over USB
+  if (S.phone) kids.push(item({ type: 'phone', id: null }, S.phone.name || 'Phone', S.phone.total, ico('phone')));
 
   // smart folders
   kids.push(h('div', { class: 'nav-head' }, h('span', { text: 'Smart Folders' }),
@@ -818,13 +824,13 @@ function renderToolbar() {
   const list = S.order.map(id => S.byId.get(id));
   const days = list.map(f => f.d).filter(Boolean).sort();
   $('#viewTitle').textContent = viewTitle();
-  const sub = S.view.type === 'tags' ? plural(userTags().length, 'tag') : [fmtRange(days[0], days[days.length - 1]), plural(list.length, 'item')].filter(Boolean).join(' · ');
+  const sub = S.view.type === 'tags' ? plural(userTags().length, 'tag') : S.view.type === 'phone' ? (S.phone ? 'Plugged in over USB' : 'Not connected') : [fmtRange(days[0], days[days.length - 1]), plural(list.length, 'item')].filter(Boolean).join(' · ');
   $('#viewSub').textContent = S.sel.size > 1 ? `${S.sel.size.toLocaleString()} of ${sub}` : sub;
   $('#btnBack').disabled = S.hpos === 0;
   $('#btnFwd').disabled = S.hpos >= S.hist.length - 1;
   document.title = viewTitle();
   const bytes = list.reduce((n, f) => n + (f ? f.s : 0), 0);
-  $('#statusText').textContent = S.view.type === 'tags' ? plural(userTags().length, 'tag')
+  $('#statusText').textContent = S.view.type === 'tags' ? plural(userTags().length, 'tag') : S.view.type === 'phone' ? ''
     : S.sel.size ? `${S.sel.size.toLocaleString()} of ${plural(list.length, 'item')} selected`
     : list.length ? `${plural(list.length, 'item')}, ${fmtBytes(bytes)}` : '';
 }
@@ -878,6 +884,7 @@ function renderGrid(keepScroll) {
   if ($('#globe')) $('#globe').hidden = !places;
   if (places) return renderPlaces();
   if (S.view.type === 'tags') return renderTagOverview();
+  if (S.view.type === 'phone') return renderPhone(true);
   const grid = $('#grid');
   const anchor = keepScroll ? gridAnchor() : null;
   const list = S.files.filter(matches).sort(compare);
@@ -1552,6 +1559,8 @@ function viewSummary() {
     h('div', { class: 'insp-name', text: S.tagSel.size === 1 ? S.tags.get([...S.tagSel][0])?.name || '' : `${S.tagSel.size} tags selected` }),
     h('div', { class: 'insp-sub', text: `${plural(taggedWith([...S.tagSel]), 'item')} tagged. Double-click to open, Delete to remove${S.tagSel.size > 1 ? ' them' : ' it'}.` }),
     h('div', {}, h('button', { class: 'btn', text: S.tagSel.size > 1 ? `Delete ${S.tagSel.size} Tags…` : 'Delete Tag…', onclick: () => deleteSelectedTags() })));
+  if (S.view.type === 'phone') return h('div', { style: 'display:flex;flex-direction:column;gap:6px' }, h('div', { class: 'insp-name', text: S.phone?.name || 'Phone' }),
+    h('div', { class: 'insp-sub', text: 'Deletes from the phone only what’s already in your library: same name and exact size, with the file on the drive. Nothing in your library is touched.' }));
   if (S.view.type === 'tags') return h('div', { style: 'display:flex;flex-direction:column;gap:6px' }, h('div', { class: 'insp-name', text: 'Tags' }), h('div', { class: 'insp-sub', text: `${plural(userTags().length, 'tag')}. Right-click a tag to rename or delete it. Tags added by Auto-Tag (✦) aren’t listed here, but search finds them.` }));
   const list = S.order.map(id => S.byId.get(id));
   const photos = list.filter(f => f.k === 'photo').length;
@@ -2210,6 +2219,77 @@ const emptyCache = guarded(async () => {
   toast('Cache emptied. Making thumbnails again…');
 });
 
+// ============ phone ============
+// A phone plugged in over USB shows in the sidebar. Its page lists what's
+// already safely in the library (same name and exact size, on the drive) and
+// deletes those from the phone; everything else stays there.
+function notePhone(p) {
+  const was = S.phone;
+  S.phone = p || null;
+  const key = x => x ? `${x.name}|${x.state}|${x.total}` : '';
+  if (key(was) !== key(S.phone)) renderNav();
+  if (was?.deleting && !S.phone?.deleting) {
+    const ok = (S.phone || was).deleted, bad = (S.phone || was).failed;
+    toast(bad ? `Deleted ${plural(ok, 'item')} from ${was.name}. ${plural(bad, 'item')} couldn’t be deleted.` : `Deleted ${plural(ok, 'item')} from ${was.name}.`, !!bad);
+  }
+  if (S.view.type === 'phone' && (key(was) !== key(S.phone) || S.phone?.deleting || was?.deleting)) renderPhone(false);
+}
+let phoneShown = '';
+async function renderPhone(fresh) {
+  const grid = $('#grid');
+  S.order = []; S.groups = [];
+  let P;
+  try { P = await api('/api/phone'); } catch { return; }
+  if (S.view.type !== 'phone') return;
+  const sig = JSON.stringify(P);
+  if (!fresh && sig === phoneShown) return;
+  phoneShown = sig;
+  const name = P.name || 'Phone';
+  const head = h('div', { class: 'month-head' }, h('h2', { text: name }), h('span', { class: 'meta', text: P.state === 'ready' ? plural(P.total, 'photo and video', 'photos and videos') : '' }));
+  const page = (...kids) => grid.replaceChildren(h('section', { class: 'phone-page' }, head, ...kids));
+  const msg = (title, text) => page(h('div', { class: 'empty' }, h('h3', { text: title }), text));
+  if (!P.supported) return msg('Not Available Here', 'Deleting from a phone works in the Mac app for now.');
+  if (P.state === 'none' || !P.state) return msg('No Phone Connected', 'Plug in your iPhone with a cable and unlock it.');
+  if (P.state === 'opening') return msg('Connecting…', `Connecting to ${name}.`);
+  if (P.state === 'locked') return msg('Unlock Your iPhone', 'Unlock it, and if it asks, tap Trust and enter your passcode.');
+  if (P.state === 'listing') return msg('Reading the Phone…', `Getting the list of photos and videos on ${name}. This can take a minute with a lot of them.`);
+  if (P.state === 'error') return msg('Couldn’t Read the Phone', P.error || 'Unplug it and plug it back in.');
+
+  const rest = P.rest || [];
+  const stat = (n, label, cls = '') => h('div', { class: `ph-stat ${cls}` }, h('b', { text: n.toLocaleString() }), h('span', { text: label }));
+  const stats = h('div', { class: 'ph-stats' },
+    stat(P.safe, 'already in your library', 'ok'), stat(rest.length, 'not in your library', rest.length ? 'warn' : ''), stat(P.total, `on ${name}`));
+  let action;
+  if (P.deleting) {
+    const done = P.deleted + P.failed, pct = P.deleteTotal ? Math.round(done / P.deleteTotal * 100) : 0;
+    action = h('div', { class: 'ph-progress' }, h('div', { class: 'bar' }, h('div', { style: `width:${pct}%` })),
+      h('span', { text: `Deleting ${done.toLocaleString()} of ${P.deleteTotal.toLocaleString()} from ${name}…` }));
+  } else if (!P.canDelete) {
+    action = h('p', { class: 'ph-note warn', text: `${name} doesn’t allow deleting over the cable. On an iPhone that usually means iCloud Photos is on (Settings → your name → iCloud → Photos). You can still delete on the phone itself.` });
+  } else {
+    action = h('div', { class: 'ph-action' },
+      h('button', { class: 'btn danger', disabled: !P.safe, onclick: () => deleteFromPhone(P), text: P.safe ? `Delete ${plural(P.safe, 'Item')} from ${name}…` : 'Nothing to Delete' }),
+      h('span', { class: 'meta', text: P.safe ? `frees about ${fmtBytes(P.safeBytes)} on the phone` : '' }));
+  }
+  const how = h('p', { class: 'ph-note', text: 'Only items with the same name and exact size as a file in your library, found on the drive just now, are deleted. Everything else stays on the phone. Live Photos and edited copies count only when every part of them is in the library.' });
+  const list = rest.length ? h('div', { class: 'ph-rest' },
+    h('h3', { text: `Not in your library (${rest.length.toLocaleString()})` }),
+    h('p', { class: 'ph-note', text: 'These stay on the phone. Import them first if you want them deleted too.' }),
+    h('div', { class: 'ph-table' }, rest.slice(0, 500).map(it => h('div', { class: 'row' },
+      h('span', { class: 'n', text: it.n }), h('span', { text: it.c ? new Date(it.c * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '' }),
+      h('span', { text: fmtBytes(it.s) }), h('span', { class: 'why', text: it.why || '' })))),
+    rest.length > 500 ? h('p', { class: 'ph-note', text: `and ${(rest.length - 500).toLocaleString()} more` }) : null) : null;
+  page(stats, action, how, list);
+}
+const deleteFromPhone = guarded(async P => {
+  const name = P.name || 'the phone';
+  if (!confirm(`Delete ${plural(P.safe, 'photo or video', 'photos and videos')} from ${name}?\n\nEach one is in your library (same name and size, checked on the drive). The ${plural(rest_(P), 'item')} not in your library stay on the phone.\n\nThis can’t be undone from here, and they may not go to Recently Deleted on the phone.`)) return;
+  await api('/api/phone/delete', { count: P.safe });
+  toast(`Deleting ${plural(P.safe, 'item')} from ${name}…`);
+  renderPhone(true);
+});
+const rest_ = P => (P.rest || []).length;
+
 // ============ status ============
 async function pollStatus() {
   for (;;) {
@@ -2218,6 +2298,7 @@ async function pollStatus() {
       const st = await api('/api/status');
       const wasScanning = S.jobs.scan?.running, wasPreparing = S.jobs.autotag?.running, wasTagging = S.tagging || 0, wasCulling = S.jobs.cull?.running;
       S.jobs = st.jobs; S.free = st.free; S.ffmpeg = st.ffmpeg; S.tagging = st.tagging || 0;
+      notePhone(st.phone);
       renderFoot();
       // new auto tags arrive when a batch ends or a small run finishes
       if ((wasScanning && !st.jobs.scan?.running) || S.tagging < wasTagging || (wasPreparing && !st.jobs.autotag?.running)) await load();

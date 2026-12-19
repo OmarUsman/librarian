@@ -540,11 +540,12 @@ func serve(h *Host, lib string, port int, openBrowser bool) {
 	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	phoneStart() // watch for phones and cameras plugged in over USB
 	if gui {
 		runWindow(h, url, sig, shutdown) // native window; quitting the app exits
 		return
 	}
-	<-sig
+	waitMain(sig)
 	shutdown()
 }
 

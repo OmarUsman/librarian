@@ -31,6 +31,8 @@ func (a *App) routes() http.Handler {
 	mux.HandleFunc("GET /api/files", a.hFiles)
 	mux.HandleFunc("GET /api/tags", a.hTags)
 	mux.HandleFunc("GET /api/status", a.hStatus)
+	mux.HandleFunc("GET /api/phone", a.hPhone)
+	mux.HandleFunc("POST /api/phone/delete", a.hPhoneDelete)
 	mux.HandleFunc("POST /api/tags/apply", a.hApplyTags)
 	mux.HandleFunc("POST /api/tags/rename", a.hRenameTag)
 	mux.HandleFunc("POST /api/tags/delete", a.hDeleteTag)
@@ -150,7 +152,7 @@ func (a *App) hTags(w http.ResponseWriter, r *http.Request) {
 func (a *App) hStatus(w http.ResponseWriter, r *http.Request) {
 	var tagging int
 	_ = a.DB.db.QueryRow(`SELECT COALESCE(SUM(files),0) FROM tag_batches`).Scan(&tagging)
-	writeJSON(w, map[string]any{"jobs": a.Jobs.Snapshot(), "ffmpeg": a.Media.Available(), "free": diskFree(a.Library), "tagging": tagging})
+	writeJSON(w, map[string]any{"jobs": a.Jobs.Snapshot(), "ffmpeg": a.Media.Available(), "free": diskFree(a.Library), "tagging": tagging, "phone": phoneBrief()})
 }
 
 func (a *App) hApplyTags(w http.ResponseWriter, r *http.Request) {

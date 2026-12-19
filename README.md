@@ -36,6 +36,14 @@ The list of libraries you've opened is kept per computer, in `~/Library/Applicat
 
 Move to Trash (Delete) only hides an item in the app. Empty Trash moves the files to the Finder Trash on Mac, and deletes them on Windows.
 
+## Clearing your phone (Mac)
+
+Plug in your iPhone with a cable and unlock it (tap **Trust** if it asks). It shows in the sidebar. Its page counts what is already in your library and offers **Delete N Items from iPhone…**.
+
+Librarian only deletes a photo or video from the phone when a file with the same name (or the import's clash name, like `IMG_1234_2.HEIC`) and exactly the same size is in the library, not in its Trash, and on the drive when you click. A Live Photo or edited copy counts only when every part of it is in the library (`.AAE` edit settings aren't kept as files). Everything else stays on the phone and is listed with the reason. Each deletion is written to the log.
+
+The phone has to allow it: with iCloud Photos on, an iPhone doesn't let a Mac delete over the cable. Deleted items may not go to Recently Deleted on the phone, so treat it as permanent.
+
 ## Requirements
 
 [ffmpeg](https://ffmpeg.org) and ffprobe, for thumbnails and previews.
