@@ -227,6 +227,26 @@ func main() {
 			fmt.Printf("\n%s\n  opus:  %s%v\n  haiku: %s%v\n", o.Name, strings.Join(o.Tags, ", "), errText(o.Err), strings.Join(h.Tags, ", "), errText(h.Err))
 		}
 		return
+	case "localbench": // time the local model on n items with k at once, saving nothing: Librarian localbench n k
+		n, k := 12, localParallel
+		if fl.NArg() > 0 {
+			fmt.Sscan(fl.Arg(0), &n)
+		}
+		if fl.NArg() > 1 {
+			fmt.Sscan(fl.Arg(1), &k)
+		}
+		ids, err := app.DB.ids(fmt.Sprintf(`SELECT id FROM files WHERE trashed = 0 AND missing = 0 AND kind IN ('photo','video') ORDER BY id LIMIT %d`, n))
+		if err != nil {
+			fail(err)
+		}
+		start := time.Now()
+		res, err := app.tagLocalRun(ids, k, false)
+		if err != nil {
+			fail(err)
+		}
+		d := time.Since(start)
+		fmt.Printf("%d items, %d at once: %s total, %.2fs an item\n", len(res), k, d.Round(100*time.Millisecond), d.Seconds()/float64(max(1, len(res))))
+		return
 	case "cull": // pick and reject photos from one day: Librarian cull YYYY-MM-DD
 		ids, err := app.DB.ids(`SELECT id FROM files WHERE kind = 'photo' AND trashed = 0 AND missing = 0 AND day = ? ORDER BY taken`, fl.Arg(0))
 		if err != nil {

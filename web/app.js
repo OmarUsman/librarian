@@ -536,7 +536,7 @@ function renderSmart() {
 const TAG_MODELS = [
   { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', note: 'Most specific: landmarks, places, signs', per: 0.006 },
   { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5', note: 'Much cheaper, more generic tags', per: 0.0002 },
-  { id: 'qwen3.5:4b', name: 'On this computer (Qwen 3.5)', note: 'Free and private, about 2–3 seconds an item, shorter tags', per: 0, local: true },
+  { id: 'qwen3.5:4b', name: 'On this computer (Qwen 3.5)', note: 'Free and private, about a second an item, shorter tags', per: 0, local: true },
 ];
 async function openAutoTag() {
   if (S.imp || S.smartEdit || S.trk) return;
@@ -599,7 +599,7 @@ function renderAutoTag() {
         h('div', {}, h('div', { class: 'num', text: n.toLocaleString() }), h('div', { class: 'lbl', text: 'not tagged yet' })),
         h('div', {}, h('div', { class: 'num', text: st.tagged.toLocaleString() }), h('div', { class: 'lbl', text: 'tagged' })),
         h('div', {}, h('div', { class: 'num', text: st.pending.toLocaleString() }), h('div', { class: 'lbl', text: 'in progress' }))),
-      n ? h('div', { class: 'months', text: model.local ? `${model.note}. Nothing leaves this computer. ${n.toLocaleString()} items take ${mins(n * 2.6)}.` : `${model.note}. Estimated cost: ${money(cost)}${n > 25 ? ' with half-price batches, usually done within an hour' : ''}.` }) : null,
+      n ? h('div', { class: 'months', text: model.local ? `${model.note}. Nothing leaves this computer. ${n.toLocaleString()} items take ${mins(n * 1.1)}.` : `${model.note}. Estimated cost: ${money(cost)}${n > 25 ? ' with half-price batches, usually done within an hour' : ''}.` }) : null,
       A.error ? h('div', { class: 'err', text: A.error }) : null);
   }
   const running = S.jobs.autotag?.running || st.pending > 0;

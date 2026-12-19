@@ -90,6 +90,8 @@ func ensureOllama() error {
 	ollamaMu.Lock()
 	if ollamaProc == nil {
 		cmd := exec.Command(bin, "serve")
+		// let Ollama answer several of our requests side by side
+		cmd.Env = append(os.Environ(), fmt.Sprintf("OLLAMA_NUM_PARALLEL=%d", localParallel+2), "OLLAMA_FLASH_ATTENTION=1")
 		hideWindow(cmd)
 		if err := cmd.Start(); err != nil {
 			ollamaMu.Unlock()
@@ -197,45 +199,85 @@ func pullModel(model string, progress func(done, total int64)) error {
 	return sc.Err()
 }
 
-// tagLocal tags items one at a time with the local model and saves the tags.
+// localParallel is how many items go to the local model at once. Ollama
+// answers them side by side, and pictures for the next items are prepared
+// while the model works, so the GPU is never left waiting for ffmpeg.
+// On an M5 MacBook: 1 at once 4.0 s an item, 4 1.26 s, 6 1.08 s, and no
+// faster at 8, 12 or 16 (the GPU is full and requests just queue).
+var localParallel = 6
+
+// tagLocal tags items with the local model and saves the tags.
 func (a *App) tagLocal(ids []int64) (int, error) {
+	res, err := a.tagLocalRun(ids, localParallel, true)
+	return len(res), err
+}
+
+// tagLocalRun tags ids with `workers` items in flight; save=false only reports.
+func (a *App) tagLocalRun(ids []int64, workers int, save bool) (map[int64][]string, error) {
 	if err := ensureOllama(); err != nil {
-		return 0, err
+		return nil, err
 	}
 	if !ollamaHas(localModel) {
-		return 0, fmt.Errorf("the local model isn't downloaded yet: click Download in the Auto-Tag sheet")
+		return nil, fmt.Errorf("the local model isn't downloaded yet: click Download in the Auto-Tag sheet")
 	}
-	a.Jobs.SetTotal("autotag", len(ids))
+	if save {
+		a.Jobs.SetTotal("autotag", len(ids))
+	}
 	// small models copy whatever list they're shown, so the local model gets
 	// no list of existing tags, and a reminder of what the common ones mean
 	system := tagPrompt + localTagNote
 	ctx := a.tagContext()
-	tagged := 0
-	var firstErr error
-	for _, id := range ids {
-		if a.stop.Load() || a.tagStop.Load() {
-			break
-		}
-		req, err := a.prepareTag(id, system)
-		if err == nil {
-			var tags []string
-			if tags, err = ollamaTags(ctx, localModel, req); err == nil {
-				if err = a.DB.addAutoTags(id, cleanTags(tags)); err == nil {
-					err = a.DB.markTagged(id, time.Now().Unix())
-					tagged++
+	var (
+		mu       sync.Mutex
+		out      = map[int64][]string{}
+		firstErr error
+		wg       sync.WaitGroup
+	)
+	work := make(chan int64)
+	for w := 0; w < max(1, workers); w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for id := range work {
+				req, err := a.prepareTag(id, system)
+				var tags []string
+				if err == nil {
+					tags, err = ollamaTags(ctx, localModel, req)
+				}
+				if err == nil {
+					tags = cleanTags(tags)
+					if save {
+						if err = a.DB.addAutoTags(id, tags); err == nil {
+							err = a.DB.markTagged(id, time.Now().Unix())
+						}
+					}
+				}
+				mu.Lock()
+				if err == nil {
+					out[id] = tags
+				} else if firstErr == nil && ctx.Err() == nil {
+					firstErr = err
+					log.Println("local tagging:", err)
+				}
+				mu.Unlock()
+				if save {
+					a.Jobs.Inc("autotag")
 				}
 			}
-		}
-		if err != nil && firstErr == nil && ctx.Err() == nil {
-			firstErr = err
-			log.Println("local tagging:", err)
-		}
-		a.Jobs.Inc("autotag")
+		}()
 	}
-	if tagged > 0 {
+	for _, id := range ids {
+		if a.stop.Load() || a.tagStop.Load() || ctx.Err() != nil {
+			break
+		}
+		work <- id
+	}
+	close(work)
+	wg.Wait()
+	if len(out) > 0 {
 		firstErr = nil // some items failing shouldn't hide that the rest worked
 	}
-	return tagged, firstErr
+	return out, firstErr
 }
 
 const localTagNote = `
