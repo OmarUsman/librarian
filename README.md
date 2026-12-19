@@ -97,7 +97,7 @@ Click the search field to see the filters. Pick one (or type it), then pick a va
 | `lens:` | `lens:E PZ 16-50mm F3.5-5.6 OSS` |
 | `fps:` | `fps:60` |
 | `res:` | `res:4K`, `res:1080p` (videos) |
-| `has:` | `has:location`, `has:nolocation`, `has:caption`, `has:notags` |
+| `has:` | `has:location`, `has:nolocation`, `has:caption`, `has:notags`, `has:screenshot`, `has:notscreenshot` (also just type "screenshot") |
 
 Plain text works too: typing `iphone`, `60fps` or `4k` suggests the matching filter, and Enter turns it into a chip.
 
@@ -114,6 +114,7 @@ With Claude:
 
 - **What is sent:** each photo's grid thumbnail, plus its date, camera and place. For a video, one picture of up to six frames: Librarian checks a tiny frame every 5 seconds and keeps only the ones that look different, so a long static shot costs one frame and a busy clip gets its distinct scenes. Your files are never changed or uploaded.
 - **Cost:** about half a cent an item on Claude Opus 5.5, or a fiftieth of a cent on Claude Haiku 5.5 (pick in the sheet). Runs of more than 25 items use the half-price Batch API and usually finish within an hour. You can quit Librarian meanwhile; it picks up the results when it next opens the library.
+- **Tags view:** click a tag to select it, Cmd- or Shift-click to add more, or drag a box over several. Delete (or right-click) removes the selected tags; the items stay. Double-click opens a tag.
 - **Tags added automatically** are kept out of the Tags view and the tag pickers, so those stay your own; search still finds them, and its suggestions mark them with ✦. On an item they show and a dashed outline. Click one to keep it as your own, or × to remove it. Tick **Tag new imports automatically** to tag each import as it lands.
 - **Re-Tag Automatically** (right-click a selection) asks again with the chosen model; the new answer replaces the earlier automatic tags but keeps the ones you kept.
 

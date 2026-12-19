@@ -175,7 +175,7 @@ const guarded = fn => async (...a) => { try { await fn(...a); } catch (e) { toas
 
 // ============ state ============
 const S = {
-  files: [], byId: new Map(), tags: new Map(), config: {}, jobs: {}, free: 0,
+  files: [], byId: new Map(), tags: new Map(), config: {}, jobs: {}, free: 0, tagSel: new Set(), tagAnchor: null,
   view: { type: 'all', id: null }, hist: [{ type: 'all', id: null }], hpos: 0,
   kind: '', q: '', asc: localStorage.getItem('asc') === '1',
   sel: new Set(), anchor: null, order: [], groups: [],
@@ -215,15 +215,34 @@ function resOf(f) {
   return long >= 3800 ? '4K' : short >= 1080 ? '1080p' : short >= 720 ? '720p' : 'SD';
 }
 const hasLocation = f => !!f.md && (f.md.lat != null || f.md.alat != null);
+// Screen sizes (portrait) of phones, iPads and Macs: a picture exactly this size
+// with no camera info is almost certainly a screenshot or screen recording.
+const SCREENS = new Set(['640x1136', '750x1334', '1080x1920', '1242x2208', '1125x2436', '828x1792', '1242x2688', '1170x2532', '1284x2778',
+  '1080x2340', '1179x2556', '1290x2796', '1206x2622', '1320x2868', '1080x2400', '1440x3200', '1440x3120', '1440x3088', '1536x2048',
+  '1620x2160', '1640x2360', '1668x2224', '1668x2388', '2048x2732', '2064x2752', '1488x2266', '1800x2880', '1964x3024', '2234x3456',
+  '1600x2560', '1664x2560', '1912x2940', '2224x3420', '1080x1920', '1440x2560', '1200x1920', '886x1920', '888x1920']);
+const SHOT_NAME = /^(screenshot|screen shot|screen recording|screenrecording|rpreplay|cleanshot|simulator screen|capture d|bildschirmfoto)/i;
+function isScreenshot(f) {
+  if (f._ss !== undefined) return f._ss;
+  const md = f.md || {};
+  let yes = !!md.ss || SHOT_NAME.test(f.n);
+  if (!yes && !md.make && !md.model && !md.lens && f.w && f.h) {
+    const size = `${Math.min(f.w, f.h)}x${Math.max(f.w, f.h)}`;
+    yes = (f.k === 'photo' && ext(f.n) === 'png') || SCREENS.has(size);
+  }
+  return (f._ss = yes);
+}
 const HAS = [['location', 'Has a location', hasLocation], ['nolocation', 'No location', f => !hasLocation(f)],
-  ['caption', 'Has a caption', f => !!f.no], ['notags', 'No tags', f => !userTagIds(f).length]];
+  ['caption', 'Has a caption', f => !!f.no], ['notags', 'No tags', f => !userTagIds(f).length],
+  ['screenshot', 'Screenshot or screen recording', isScreenshot], ['notscreenshot', 'Not a screenshot', f => !isScreenshot(f)]];
 function userTagIds(f) { return f.t.filter(id => S.tags.has(id)); }
 function hay(f) {
   if (!f._h) {
     const month = f.d ? MONTHS[+f.d.slice(5, 7) - 1] : '';
     const fps = fpsOf(f);
     f._h = [f.n, f.p, f.d, month && `${month} ${f.d.slice(0, 4)} ${month.slice(0, 3)}`, f.no, ...tagsOf(f).map(t => t.name),
-      cameraOf(f), lensOf(f), fps && `${fps}fps ${fps} fps`, resOf(f), f.md && f.md.color].filter(Boolean).join(' ').toLowerCase();
+      cameraOf(f), lensOf(f), fps && `${fps}fps ${fps} fps`, resOf(f), f.md && f.md.color,
+      isScreenshot(f) && (f.k === 'video' ? 'screen recording screenshot' : 'screenshot')].filter(Boolean).join(' ').toLowerCase();
   }
   return f._h;
 }
@@ -436,6 +455,12 @@ function renderNav() {
 }
 const tagMenu = guarded(async (e, t) => {
   e.preventDefault();
+  if (!S.tagSel.has(t.id)) { S.tagSel = new Set([t.id]); S.tagAnchor = t.id; syncTagSel(); }
+  if (S.tagSel.size > 1) {
+    const id = await popupMenu([{ id: 'delete', label: `Delete ${S.tagSel.size} Tags…` }], e.clientX, e.clientY);
+    if (id === 'delete') deleteSelectedTags();
+    return;
+  }
   const id = await popupMenu([{ id: 'rename', label: 'Rename Tag…' }, { sep: true }, { id: 'delete', label: 'Delete Tag…' }], e.clientX, e.clientY);
   if (id === 'rename') {
     const name = prompt(`Rename “${t.name}” to:`, t.name);
@@ -448,6 +473,70 @@ const tagMenu = guarded(async (e, t) => {
     await load();
   }
 });
+// ---- selecting tags in the Tags view: click, Cmd/Shift-click, or drag a box ----
+// how many items have any of these tags
+function taggedWith(ids) { const set = new Set(ids); return S.files.filter(f => !f.x && f.t.some(id => set.has(id))).length; }
+function syncTagSel() {
+  for (const c of $$('#grid .tag-card')) c.classList.toggle('sel', S.tagSel.has(+c.dataset.tag));
+  renderInspector();
+}
+function clickTag(id, e, tags) {
+  if (e.shiftKey && S.tagAnchor !== null) {
+    const ids = tags.map(t => t.id), a = ids.indexOf(S.tagAnchor), b = ids.indexOf(id);
+    if (a >= 0 && b >= 0) { for (const x of ids.slice(Math.min(a, b), Math.max(a, b) + 1)) S.tagSel.add(x); return syncTagSel(); }
+  }
+  if (e.metaKey || e.ctrlKey) { if (S.tagSel.has(id)) S.tagSel.delete(id); else S.tagSel.add(id); }
+  else S.tagSel = new Set([id]);
+  S.tagAnchor = id;
+  syncTagSel();
+}
+const deleteSelectedTags = guarded(async () => {
+  const ids = [...S.tagSel];
+  if (!ids.length) return;
+  const n = taggedWith(ids);
+  const what = ids.length === 1 ? `the tag “${S.tags.get(ids[0])?.name}”` : `${ids.length} tags`;
+  if (!confirm(`Delete ${what}? The ${plural(n, 'item')} tagged with ${ids.length === 1 ? 'it' : 'them'} stay in the library.`)) return;
+  await api('/api/tags/delete', { ids });
+  S.tagSel.clear(); S.tagAnchor = null;
+  await load();
+  toast(`Deleted ${plural(ids.length, 'tag')}`);
+});
+// drag a selection box over tag cards
+function tagMarquee(e) {
+  if (S.view.type !== 'tags' || e.button !== 0) return;
+  const grid = $('#grid');
+  const x0 = e.clientX, y0 = e.clientY + grid.scrollTop, add = e.metaKey || e.ctrlKey || e.shiftKey;
+  const start = add ? new Set(S.tagSel) : new Set();
+  let box = null;
+  S.tagDragged = false;
+  const move = ev => {
+    const y1 = ev.clientY + grid.scrollTop;
+    if (!box) {
+      if (Math.abs(ev.clientX - x0) + Math.abs(y1 - y0) < 6) return;
+      box = h('div', { class: 'marquee' }); document.body.append(box); S.tagDragged = true;
+    }
+    const top = Math.min(y0, y1) - grid.scrollTop, bottom = Math.max(y0, y1) - grid.scrollTop;
+    const left = Math.min(x0, ev.clientX), right = Math.max(x0, ev.clientX);
+    Object.assign(box.style, { left: `${left}px`, top: `${top}px`, width: `${right - left}px`, height: `${bottom - top}px` });
+    S.tagSel = new Set(start);
+    for (const c of $$('#grid .tag-card')) {
+      const r = c.getBoundingClientRect();
+      if (r.left < right && r.right > left && r.top < bottom && r.bottom > top) S.tagSel.add(+c.dataset.tag);
+    }
+    syncTagSel();
+    // scroll when dragging past the edge
+    const g = grid.getBoundingClientRect();
+    if (ev.clientY > g.bottom - 30) grid.scrollTop += 20; else if (ev.clientY < g.top + 30) grid.scrollTop -= 20;
+  };
+  const up = () => {
+    removeEventListener('mousemove', move); removeEventListener('mouseup', up);
+    if (box) box.remove();
+    else if (!e.target.closest('.tag-card') && !add) { S.tagSel.clear(); syncTagSel(); } // click on empty space
+    setTimeout(() => { S.tagDragged = false; }, 0);
+  };
+  addEventListener('mousemove', move); addEventListener('mouseup', up);
+}
+
 const emptyTrash = guarded(async () => {
   const n = S.files.filter(f => f.x).length;
   if (!n) return;
@@ -760,7 +849,10 @@ function renderTagOverview() {
     const card = h('div', { class: 'tag-card', title: t.name },
       cover ? h('img', { src: thumbURL(cover), alt: '', loading: 'lazy', draggable: 'false' }) : h('div', { class: 'ph', style: `background:${TAG_COLORS[t.id % TAG_COLORS.length]}33` }),
       h('div', { class: 'tc-txt' }, h('span', { class: 'dot', style: `background:${TAG_COLORS[t.id % TAG_COLORS.length]}` }), h('b', { text: t.name }), h('span', { class: 'n', text: (t.n || 0).toLocaleString() })));
-    card.addEventListener('click', () => setView({ type: 'tag', id: t.id }));
+    card.dataset.tag = t.id;
+    card.classList.toggle('sel', S.tagSel.has(t.id));
+    card.addEventListener('click', e => { if (!S.tagDragged) clickTag(t.id, e, tags); });
+    card.addEventListener('dblclick', () => setView({ type: 'tag', id: t.id }));
     card.addEventListener('contextmenu', e => tagMenu(e, t));
     return card;
   });
@@ -774,6 +866,7 @@ function renderTagOverview() {
       : st.pending ? `· ${plural(st.pending, 'item')} with Claude`
       : st.untagged ? `· ${st.untagged.toLocaleString()} not tagged yet` : '· everything is tagged';
   }).catch(() => {});
+  for (const id of [...S.tagSel]) if (!tags.some(t => t.id === id)) S.tagSel.delete(id);
   grid.replaceChildren(tags.length
     ? h('section', {}, head, h('div', { class: 'tag-grid' }, cards))
     : h('section', {}, head, h('div', { class: 'empty' }, h('h3', { text: q ? 'No Results' : 'No Tags Yet' }), q ? `No tag matches “${$('#search').value}”.` : 'Select items and press T to tag them, or click Auto-Tag to tag everything.')));
@@ -979,7 +1072,7 @@ const FILTERS = [
   { k: 'lens', icon: 'image', title: 'Lens', hint: 'lens name', kind: 'Lens' },
   { k: 'fps', icon: 'film', title: 'Frame rate', hint: '24, 30, 60…', kind: 'Frame rate' },
   { k: 'res', icon: 'film', title: 'Video resolution', hint: '4k, 1080p', kind: 'Resolution' },
-  { k: 'has', icon: 'map', title: 'Has or is missing', hint: 'location, caption, no tags', kind: 'Has' },
+  { k: 'has', icon: 'map', title: 'Has or is missing', hint: 'location, caption, no tags, screenshot', kind: 'Has' },
 ];
 const SP = { open: false, items: [], hi: -1 };
 const periodLabel = v => (v.length === 4 ? v : `${MONTHS[+v.slice(5, 7) - 1]} ${v.slice(0, 4)}`);
@@ -1455,6 +1548,10 @@ const fmtGap = sec => (sec < 60 ? 'same minute' : `${Math.round(sec / 60)} min a
 const CODECS = { hevc: 'HEVC', h264: 'H.264', av1: 'AV1', vp9: 'VP9', prores: 'ProRes', aac: 'AAC', mp3: 'MP3', opus: 'Opus', ac3: 'Dolby Digital', eac3: 'Dolby Digital+', alac: 'Apple Lossless', flac: 'FLAC' };
 const codecName = c => (!c ? '' : c.startsWith('pcm_') ? 'PCM' : CODECS[c] || c.toUpperCase());
 function viewSummary() {
+  if (S.view.type === 'tags' && S.tagSel.size) return h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
+    h('div', { class: 'insp-name', text: S.tagSel.size === 1 ? S.tags.get([...S.tagSel][0])?.name || '' : `${S.tagSel.size} tags selected` }),
+    h('div', { class: 'insp-sub', text: `${plural(taggedWith([...S.tagSel]), 'item')} tagged. Double-click to open, Delete to remove${S.tagSel.size > 1 ? ' them' : ' it'}.` }),
+    h('div', {}, h('button', { class: 'btn', text: S.tagSel.size > 1 ? `Delete ${S.tagSel.size} Tags…` : 'Delete Tag…', onclick: () => deleteSelectedTags() })));
   if (S.view.type === 'tags') return h('div', { style: 'display:flex;flex-direction:column;gap:6px' }, h('div', { class: 'insp-name', text: 'Tags' }), h('div', { class: 'insp-sub', text: `${plural(userTags().length, 'tag')}. Right-click a tag to rename or delete it. Tags added by Auto-Tag (✦) aren’t listed here, but search finds them.` }));
   const list = S.order.map(id => S.byId.get(id));
   const photos = list.filter(f => f.k === 'photo').length;
@@ -2192,6 +2289,12 @@ function onKey(e) {
     return;
   }
   if (typing) { if (e.key === 'Escape') e.target.blur(); return; }
+  if (S.view.type === 'tags') {
+    if ((e.key === 'Backspace' || e.key === 'Delete') && S.tagSel.size) { e.preventDefault(); return deleteSelectedTags(); }
+    if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); S.tagSel = new Set([...$$('#grid .tag-card')].map(c => +c.dataset.tag)); return syncTagSel(); }
+    if (e.key === 'Escape' && S.tagSel.size && !S.q) { S.tagSel.clear(); return syncTagSel(); }
+    if (e.key === 'Enter' && S.tagSel.size === 1) { e.preventDefault(); return setView({ type: 'tag', id: [...S.tagSel][0] }); }
+  }
   if (e.key === '/') { e.preventDefault(); COMMANDS.find(); }
   else if (e.key === 'Escape') { if (S.q) { $('#search').value = ''; S.q = ''; renderGrid(false); renderToolbar(); } else select([]); }
   else if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); select(S.order); }
@@ -2241,6 +2344,11 @@ function wire() {
   const grid = $('#grid');
   grid.addEventListener('mousedown', e => {
     if (e.button !== 0) return;
+    if (S.view.type === 'tags') {
+      if (e.target.closest('button, .month-head')) return;
+      e.preventDefault(); // no text selection while dragging a box
+      return tagMarquee(e);
+    }
     const t = e.target.closest('.tile');
     if (t) clickSelect(+t.dataset.id, e);
     else if (!e.target.closest('.month-head')) select([]);

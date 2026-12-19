@@ -14,23 +14,24 @@ import (
 )
 
 type Meta struct {
-	Make     string   `json:"make,omitempty"`
-	Model    string   `json:"model,omitempty"`
-	Lens     string   `json:"lens,omitempty"`
-	Software string   `json:"sw,omitempty"`
-	ISO      int      `json:"iso,omitempty"`
-	FNumber  float64  `json:"f,omitempty"`
-	Exposure string   `json:"exp,omitempty"` // "1/120"
-	Focal    float64  `json:"mm,omitempty"`
-	Focal35  int      `json:"mm35,omitempty"`
-	Lat      *float64 `json:"lat,omitempty"`
-	Lon      *float64 `json:"lon,omitempty"`
-	Alt      *float64 `json:"alt,omitempty"`
-	FPS      float64  `json:"fps,omitempty"`
-	Bitrate  int64    `json:"br,omitempty"` // bits per second
-	Color    string   `json:"color,omitempty"`
-	Bits     int      `json:"bits,omitempty"`
-	Audio    string   `json:"audio,omitempty"`
+	Make       string   `json:"make,omitempty"`
+	Model      string   `json:"model,omitempty"`
+	Lens       string   `json:"lens,omitempty"`
+	Screenshot bool     `json:"ss,omitempty"` // the device marked it as a screenshot
+	Software   string   `json:"sw,omitempty"`
+	ISO        int      `json:"iso,omitempty"`
+	FNumber    float64  `json:"f,omitempty"`
+	Exposure   string   `json:"exp,omitempty"` // "1/120"
+	Focal      float64  `json:"mm,omitempty"`
+	Focal35    int      `json:"mm35,omitempty"`
+	Lat        *float64 `json:"lat,omitempty"`
+	Lon        *float64 `json:"lon,omitempty"`
+	Alt        *float64 `json:"alt,omitempty"`
+	FPS        float64  `json:"fps,omitempty"`
+	Bitrate    int64    `json:"br,omitempty"` // bits per second
+	Color      string   `json:"color,omitempty"`
+	Bits       int      `json:"bits,omitempty"`
+	Audio      string   `json:"audio,omitempty"`
 	// Approximate location borrowed from the nearest shot with GPS (see InferLocations).
 	ALat  *float64 `json:"alat,omitempty"`
 	ALon  *float64 `json:"alon,omitempty"`

@@ -189,15 +189,21 @@ func (a *App) hRenameTag(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) hDeleteTag(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		ID int64 `json:"id"`
+		ID  int64   `json:"id"`
+		IDs []int64 `json:"ids"` // several at once
 	}
 	if err := readJSON(r, &req); err != nil {
 		httpErr(w, err, 400)
 		return
 	}
-	if err := a.DB.DeleteTag(req.ID); err != nil {
-		httpErr(w, err, 500)
-		return
+	if req.ID != 0 {
+		req.IDs = append(req.IDs, req.ID)
+	}
+	for _, id := range req.IDs {
+		if err := a.DB.DeleteTag(id); err != nil {
+			httpErr(w, err, 500)
+			return
+		}
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }

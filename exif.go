@@ -528,6 +528,10 @@ func parseTIFF(b []byte) *ExifInfo {
 				m.Focal35 = num(e)
 			case 0xA434:
 				m.Lens = ascii(e)
+			case 0x9286: // UserComment: iPhones write "Screenshot" here
+				if strings.Contains(ascii(e), "Screenshot") {
+					m.Screenshot = true
+				}
 			}
 		})
 	}
