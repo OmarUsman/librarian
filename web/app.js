@@ -96,6 +96,8 @@ const ICONS = {
   newlib: 'M4 8h11v11H4zM8 4h12v11M17 17v5M14.5 19.5h5',
   reload: 'M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5',
   // Lucide copy
+  // Lucide check
+  check: 'M20 6 9 17l-5-5',
   // Lucide sparkles
   sparkles: 'M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0zM20 3v4M22 5h-4M4 17v2M5 18H3',
   similar: 'M10 8h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zM4 16a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2',
@@ -455,7 +457,8 @@ const emptyTrash = guarded(async () => {
 const setTrash = guarded(async (ids, on) => {
   await api('/api/trash', { ids, on });
   for (const id of ids) { const f = S.byId.get(id); if (f) { f.x = on ? Date.now() / 1000 : 0; f.c = Math.floor(Date.now() / 1000); } }
-  S.sel.clear(); S.anchor = null;
+  for (const id of ids) S.sel.delete(id);
+  if (ids.includes(S.anchor)) S.anchor = null;
   renderAll(true);
   toast(on ? `Moved ${plural(ids.length, 'item')} to Trash` : `Put back ${plural(ids.length, 'item')}`);
 });
@@ -1489,7 +1492,25 @@ function canPlayNative(f) {
   if (f.vc === 'hevc') return /^yuv420p(10le)?$/.test(f.pf);
   return ['vp9', 'av1'].includes(f.vc);
 }
-function openViewer(id) { S.lb = id; $('#viewer').hidden = false; renderViewer(true); }
+// With several items selected, the viewer walks only those (a second pass over
+// picks); otherwise everything in the view. X marks/unmarks the open item.
+function openViewer(id) {
+  S.lbList = S.sel.size > 1 && S.sel.has(id) ? S.order.filter(x => S.sel.has(x)) : null;
+  S.lbMarked = !!S.lbList;
+  if (!S.lbList && S.sel.size) { S.sel = new Set(); syncSel(); } // start with nothing marked
+  S.lb = id; $('#viewer').hidden = false; renderViewer(true);
+}
+function lbList() {
+  if (!S.lbList) return S.order;
+  const live = new Set(S.order);
+  return S.lbList.filter(x => live.has(x));
+}
+function toggleMark() {
+  if (S.lb === null) return;
+  if (S.sel.has(S.lb)) S.sel.delete(S.lb); else S.sel.add(S.lb);
+  S.lbMarked = true;
+  syncSel(); renderViewer(false);
+}
 // Group Recents like a browser history.
 function recentBucket(sec) {
   const d = new Date(sec * 1000), now = new Date();
@@ -1509,21 +1530,27 @@ function markOpened(id) {
   renderNav();
 }
 function closeViewer() {
-  if (S.lb !== null) { const id = S.lb; S.lb = null; select([id], id); $(`#grid .tile[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' }); }
+  if (S.lb !== null) {
+    const id = S.lb; S.lb = null;
+    // keep marks made in the viewer; otherwise select what was open
+    if (S.lbMarked && S.sel.size) { S.anchor = id; syncSel(); renderInspector(); } else select([id], id);
+    $(`#grid .tile[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest' });
+  }
+  S.lbList = null; S.lbMarked = false;
   const v = $('#viewer'); v.hidden = true; v.replaceChildren();
 }
 // Delete in the viewer: trash (or, in Trash, put back) the open item and show the next one
 async function trashOpen() {
-  const id = S.lb, i = S.order.indexOf(id);
-  const next = S.order[i + 1] ?? S.order[i - 1] ?? null;
+  const list = lbList(), id = S.lb, i = list.indexOf(id);
+  const next = list[i + 1] ?? list[i - 1] ?? null;
   await setTrash([id], S.view.type !== 'trash');
   if (S.lb !== id) return;
-  if (next !== null && S.order.includes(next)) { S.lb = next; renderViewer(true); } else closeViewer();
+  if (next !== null && lbList().includes(next)) { S.lb = next; renderViewer(true); } else closeViewer();
 }
 function stepViewer(d) {
-  const i = S.order.indexOf(S.lb) + d;
-  if (i < 0 || i >= S.order.length) return;
-  S.lb = S.order[i];
+  const list = lbList(), i = list.indexOf(S.lb) + d;
+  if (i < 0 || i >= list.length) return;
+  S.lb = list[i];
   renderViewer(true);
 }
 function renderViewer(media) {
@@ -1531,10 +1558,16 @@ function renderViewer(media) {
   const f = S.byId.get(S.lb);
   if (!f) return closeViewer();
   const v = $('#viewer');
-  const idx = S.order.indexOf(f.id);
+  const list = lbList();
+  const idx = list.indexOf(f.id);
+  const marked = S.sel.has(f.id);
+  const markBtn = h('button', { class: 'v-mark' + (marked ? ' on' : ''), title: marked ? 'Unselect (X)' : 'Select (X)', onclick: toggleMark },
+    h('span', { class: 'box', html: marked ? icon('check', 13, 3) : '' }),
+    h('span', { text: S.sel.size ? `${S.sel.size.toLocaleString()} selected` : 'Select' }));
   const top = h('div', { class: 'v-top', 'data-drag': true },
     h('button', { class: 'v-back', onclick: closeViewer, title: 'Back (Esc)' }, h('span', { html: icon('back', 18, 2) }), h('span', { text: viewTitle() })),
-    h('div', { class: 'v-title', 'data-drag': true }, h('b', { text: f.n }), h('span', { text: `${fmtShort(f)} · ${(idx + 1).toLocaleString()} of ${S.order.length.toLocaleString()}` })),
+    h('div', { class: 'v-title', 'data-drag': true }, h('b', { text: f.n }), h('span', { text: `${fmtShort(f)} · ${(idx + 1).toLocaleString()} of ${list.length.toLocaleString()}${S.lbList ? ' selected' : ''}` })),
+    markBtn,
     h('button', { class: 'icon-btn' + (S.lbInfo ? ' on' : ''), 'aria-label': 'Info', title: 'Info (I)', html: icon('info'), onclick: () => { S.lbInfo = !S.lbInfo; localStorage.setItem('lbInfo', S.lbInfo ? '1' : '0'); renderViewer(false); } }),
     h('button', { class: 'icon-btn', 'aria-label': 'Show in Finder', title: 'Show in Finder', html: icon('folder'), onclick: () => reveal(f.id) }));
   let stage = $('.v-stage', v);
@@ -1552,7 +1585,7 @@ function renderViewer(media) {
     stage = h('div', { class: 'v-stage' },
       h('button', { class: 'v-nav', 'aria-label': 'Previous', html: icon('back', 18, 2), disabled: idx <= 0, onclick: () => stepViewer(-1) }),
       box,
-      h('button', { class: 'v-nav', 'aria-label': 'Next', html: icon('fwd', 18, 2), disabled: idx >= S.order.length - 1, onclick: () => stepViewer(1) }));
+      h('button', { class: 'v-nav', 'aria-label': 'Next', html: icon('fwd', 18, 2), disabled: idx >= list.length - 1, onclick: () => stepViewer(1) }));
   }
   $('.v-info', stage)?.remove();
   if (S.lbInfo) {
@@ -1570,9 +1603,9 @@ function renderViewer(media) {
     stage.append(h('div', { class: 'v-info' }, h('b', { text: 'Info' }), rows.map(([k, val]) => h('div', { class: 'row' }, h('span', { text: k }), h('span', { text: val, title: val })))));
   }
   const strip = h('div', { class: 'v-strip' });
-  for (let i = Math.max(0, idx - 8); i <= Math.min(S.order.length - 1, idx + 8); i++) {
-    const g = S.byId.get(S.order[i]);
-    strip.append(h('img', { src: thumbURL(g), alt: '', class: i === idx ? 'on' : '', onclick: () => { S.lb = g.id; renderViewer(true); } }));
+  for (let i = Math.max(0, idx - 8); i <= Math.min(list.length - 1, idx + 8); i++) {
+    const g = S.byId.get(list[i]);
+    strip.append(h('img', { src: thumbURL(g), alt: '', class: [i === idx ? 'on' : '', S.sel.has(g.id) ? 'marked' : ''].join(' ').trim(), onclick: () => { S.lb = g.id; renderViewer(true); } }));
   }
   v.replaceChildren(top, stage, strip);
 }
@@ -2139,6 +2172,7 @@ function onKey(e) {
     else if (e.key === 'ArrowLeft') { e.preventDefault(); stepViewer(-1); }
     else if (!mod && e.key.toLowerCase() === 'i') { S.lbInfo = !S.lbInfo; renderViewer(false); }
     else if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); trashOpen(); }
+    else if (!mod && e.key.toLowerCase() === 'x') { e.preventDefault(); toggleMark(); }
     return;
   }
   if (typing) { if (e.key === 'Escape') e.target.blur(); return; }
@@ -2148,7 +2182,7 @@ function onKey(e) {
   else if ((e.key === 'Backspace' || e.key === 'Delete') && S.sel.size) { e.preventDefault(); setTrash([...S.sel], S.view.type !== 'trash'); }
   else if (mod && e.key === '[') { e.preventDefault(); go(-1); }
   else if (mod && e.key === ']') { e.preventDefault(); go(1); }
-  else if ((e.key === ' ' || e.key === 'Enter') && S.anchor !== null) { e.preventDefault(); openViewer(S.anchor); }
+  else if ((e.key === ' ' || e.key === 'Enter') && S.anchor !== null) { e.preventDefault(); openViewer(S.sel.size > 1 ? S.order.find(x => S.sel.has(x)) : S.anchor); }
   else if (e.key.startsWith('Arrow')) { e.preventDefault(); moveSel(e.key, e.shiftKey); }
   else if (!mod && e.key.toLowerCase() === 't' && S.sel.size) { e.preventDefault(); focusTagInput(); }
   else if (!mod && e.key.toLowerCase() === 'h' && S.view.type === 'places') { e.preventDefault(); globeHome(); }

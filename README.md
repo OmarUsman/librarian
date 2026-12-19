@@ -158,6 +158,8 @@ claude mcp add librarian -- /Volumes/MyDrive/Librarian/Librarian.app/Contents/Ma
 | Arrows | Move selection (Shift extends) |
 | T | Add tags |
 | Delete | Move the selected or open items to Trash (Put Back in Trash) |
+| X (in the viewer) | Select or unselect the open item; close the viewer and press Delete to trash all of them |
+| Space (with several selected) | Open the viewer on just the selected items, for a second pass |
 | / | Search |
 | Cmd/Ctrl+A | Select all |
 | Esc | Clear selection / close |
